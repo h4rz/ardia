@@ -4267,7 +4267,7 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
         )
     }
     .max(first_tab_clear_of_card(c.layout, rect));
-    let downloads = crate::sidebar::header::shows_downloads(c);
+    let downloads = crate::sidebar::header::has_downloads(c);
     let fit = if rect.w < STRIP_LABEL_FROM {
         crate::sidebar::update_button::Fit::Icon
     } else {

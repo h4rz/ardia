@@ -118,7 +118,8 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   them (the last as `hideBookmarksBarImport`); this file is the way to change them now.
 - `showDownloadsButton` is Settings › General › Downloads › Show Downloads button. By default,
   `"whenDownloads"` shows the button only when the current profile has downloads. Set it to `"always"`
-  to keep the button visible even when the list is empty.
+  to keep the button visible even when the list is empty. Minimalism mode, and a theme that hides `downloads`,
+  still hide it.
 - `addressBarAction` (`"copyLink"` by default, or `"bookmark"`, `"share"`, `"findOnPage"`) is Settings ›
   Appearance › Toolbar › Address bar quick action. It sets what the button at the end of the address bar does.
   In Site Controls, Customize address bar shows the current choice and opens this setting.
