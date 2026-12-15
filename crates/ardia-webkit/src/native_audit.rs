@@ -132,7 +132,6 @@ fn message_sends(a: &mut Audit) {
     inst!(a, ?c"WKWebView", "_setWindowOcclusionDetectionEnabled:", (Bool) -> ());
     inst!(a, ?c"WKWebView", "_mediaMutedState", () -> usize);
     inst!(a, ?c"WKWebView", "_setPageMuted:", (usize) -> ());
-    inst!(a, c"WKWebView", "themeColor", () -> MaybeGot);
     class!(a, c"NSColorSpace", "sRGBColorSpace", () -> Got);
     inst!(a, c"NSColor", "colorUsingColorSpace:", (Object) -> MaybeGot);
     inst!(a, c"NSColor", "redComponent", () -> f64);

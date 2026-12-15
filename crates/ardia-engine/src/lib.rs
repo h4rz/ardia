@@ -50,6 +50,12 @@ pub use types::*;
 
 pub const PAGE_SCRIPT: &str = include_str!("page_script.js");
 
+pub fn page_theme_script() -> Option<&'static str> {
+    let (_, top) = PAGE_SCRIPT.split_once("  if (!isTop) return receive;")?;
+    let (theme, _) = top.split_once("  if (window.visualViewport) {")?;
+    Some(theme)
+}
+
 pub const KEPT_ALREADY_ASLEEP: i32 = -1;
 pub const KEPT_SLEPT_PAST_SOFT_KEEPS: i32 = 200;
 

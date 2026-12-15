@@ -202,16 +202,6 @@ pub fn application_name(safari: &str) -> String {
     format!("Version/{safari} Safari/605.1.15")
 }
 
-pub fn hex_color(red: f64, green: f64, blue: f64) -> String {
-    let channel = |c: f64| (c * 255.0).round().clamp(0.0, 255.0) as u8;
-    format!(
-        "#{:02X}{:02X}{:02X}",
-        channel(red),
-        channel(green),
-        channel(blue)
-    )
-}
-
 pub fn host_of(url: &str) -> String {
     url::Url::parse(url)
         .ok()
@@ -340,6 +330,22 @@ pub const PAGE_SCRIPT: &str = r#"(() => {
   try { new MutationObserver(soon).observe(document.head || document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["href", "rel"] }); } catch (e) {}
 })();"#;
 
+#[cfg(any(target_os = "macos", test))]
+static THEME_SCRIPT: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
+    let prelude = r#"(() => {
+  "use strict";
+  if (!/^(https?|file):$/.test(location.protocol)) return;
+  const apply = Reflect.apply;
+  const clock = window.performance;
+  const raf = window.requestAnimationFrame;
+  const onReady = (fn) =>
+    document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", fn, { once: true }) : fn();
+  const guard = (fn) => function () { try { return apply(fn, this, arguments); } catch (e) {} };
+  const send = (kind, data) => { try { window.webkit.messageHandlers.ardia.postMessage(JSON.stringify({ kind, data })); } catch (e) {} };
+"#;
+    Some([prelude, ardia_engine::page_theme_script()?, "})();"].concat())
+});
+
 pub const HIDE_PASSKEYS: &str = r#"(() => {
   try { delete window.PublicKeyCredential; } catch (e) {}
   const container = window.CredentialsContainer && CredentialsContainer.prototype;
@@ -425,7 +431,7 @@ mod mac {
     use super::super::{WebKitEvent, WebKitNavigation, WebKitSink, next_zoom};
     use super::*;
 
-    const WATCHED: [&str; 9] = [
+    const WATCHED: [&str; 8] = [
         "hasOnlySecureContent",
         "serverTrust",
         "URL",
@@ -433,7 +439,6 @@ mod mac {
         "canGoBack",
         "canGoForward",
         "loading",
-        "themeColor",
         "estimatedProgress",
     ];
     const PLAYING_AUDIO: &str = "_isPlayingAudio";
@@ -1746,14 +1751,17 @@ mod mac {
             config.setWebsiteDataStore(&data_store(mtm, profile, private));
             let controller = WKUserContentController::new(mtm);
             let world = WKContentWorld::worldWithName(&NSString::from_str("ardia"), mtm);
-            let page = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
-                WKUserScript::alloc(mtm),
-                &NSString::from_str(PAGE_SCRIPT),
-                WKUserScriptInjectionTime::AtDocumentEnd,
-                true,
-                &world,
-            );
-            controller.addUserScript(&page);
+            for source in std::iter::once(PAGE_SCRIPT).chain(THEME_SCRIPT.as_deref()) {
+                let page =
+                    WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                        WKUserScript::alloc(mtm),
+                        &NSString::from_str(source),
+                        WKUserScriptInjectionTime::AtDocumentEnd,
+                        true,
+                        &world,
+                    );
+                controller.addUserScript(&page);
+            }
             let passkeys =
                 WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
                     WKUserScript::alloc(mtm),
@@ -2117,21 +2125,6 @@ mod mac {
         }
     }
 
-    fn theme_hex(web: &WKWebView) -> Option<String> {
-        unsafe {
-            let color: Option<Retained<AnyObject>> = msg_send![web, themeColor];
-            let color = color?;
-            let space: Retained<AnyObject> = msg_send![objc2::class!(NSColorSpace), sRGBColorSpace];
-            let rgb: Option<Retained<AnyObject>> =
-                msg_send![&*color, colorUsingColorSpace: &*space];
-            let rgb = rgb?;
-            let r: f64 = msg_send![&*rgb, redComponent];
-            let g: f64 = msg_send![&*rgb, greenComponent];
-            let b: f64 = msg_send![&*rgb, blueComponent];
-            Some(hex_color(r, g, b))
-        }
-    }
-
     fn committed_url(web: &WKWebView) -> String {
         unsafe {
             web.backForwardList()
@@ -2151,7 +2144,7 @@ mod mac {
                 can_go_back: web.canGoBack(),
                 can_go_forward: web.canGoForward(),
                 loading: web.isLoading(),
-                theme_color: theme_hex(web),
+                theme_color: None,
             }
         }
     }
@@ -4056,11 +4049,26 @@ mod tests {
     }
 
     #[test]
+    fn webkit_theme_script_wraps_the_page_sampler() {
+        let script = THEME_SCRIPT.as_deref().expect("page theme sampler");
+        assert!(script.contains("send(\"theme\""));
+        assert!(!crate::services::WORLD_SCRIPT.contains("send(\"theme\""));
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("theme.js");
+        std::fs::write(&path, script).expect("script");
+        let status = std::process::Command::new("node")
+            .arg("--check")
+            .arg(path)
+            .status()
+            .expect("node checks the theme script");
+        assert!(status.success());
+    }
+
+    #[test]
     fn helpers_follow_webkit_tab() {
         assert_eq!(safari_version(Some("26.1.2")), "26.1");
         assert_eq!(safari_version(None), "18.6");
         assert_eq!(application_name("26.1"), "Version/26.1 Safari/605.1.15");
-        assert_eq!(hex_color(1.0, 0.5, 0.0), "#FF8000");
         assert_eq!(host_of("https://WWW.Example.com:8/a"), "www.example.com");
         assert!(is_web_scheme("HTTPS"));
         assert!(!is_web_scheme("mailto"));
