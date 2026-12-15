@@ -24,6 +24,7 @@ public final class WebEngine {
 
   @ObservationIgnored public var openUniversalLink: (@MainActor (URL) async -> Bool)?
   @ObservationIgnored public var onVisit: (@MainActor (UUID, PageVisit) -> Void)?
+  @ObservationIgnored public var onDiscard: (@MainActor (UUID, URL?) -> Void)?
   @ObservationIgnored public var onDocumentEvent: (@MainActor (UUID, PageDocumentEvent) -> Void)?
   @ObservationIgnored public var onCloseRequested: (@MainActor (UUID) -> Void)?
   @ObservationIgnored public var onPopup: (@MainActor (_ opener: WebTab, _ popup: WebTab) -> Void)?

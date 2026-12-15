@@ -126,6 +126,43 @@ struct PageMediaReportTests {
   }
 }
 
+struct PageMediaRestoreTests {
+  @Test func keepsOnlyPlayedMediaWithTimeLeft() {
+    var report = PageMediaReport(token: "abc123", state: .paused, duration: 60)
+    func snapshot(_ position: Double = 12) -> PageMediaRestore? {
+      PageMediaRestore.from(report, position: position, url: URL(string: "https://music.example/listen#now"), frameOrigin: nil)
+    }
+    #expect(snapshot() == nil)
+    report.plays = 1
+    #expect(snapshot()?.position == 12)
+    for position in [0, -1, 59.75, 60, Double.nan, Double.infinity] { #expect(snapshot(position) == nil) }
+    report.state = .none
+    #expect(snapshot() == nil)
+    report.state = .playing
+    report.plays = 0
+    #expect(snapshot()?.duration == 60)
+    for duration in [nil, 0, .infinity, PageMediaReport.longestDuration + 1] as [Double?] {
+      report.duration = duration
+      #expect(snapshot() == nil)
+    }
+  }
+
+  @Test func restoreChecksThePageAndFrameOrigin() throws {
+    let page = URL(string: "https://watch.example/v?id=1#now")
+    let report = PageMediaReport(token: "abc123", state: .paused, hasVideo: true, duration: 120, playback: 1)
+    let kept = try #require(PageMediaRestore.from(report, position: 42, url: page, frameOrigin: "https://Embed.example:8443"))
+    #expect(kept.url == "https://watch.example/v?id=1")
+    #expect(kept.matches(origin: "https://watch.example", isMainFrame: true, pageURL: URL(string: kept.url)))
+    #expect(kept.matches(origin: "https://embed.example:8443", isMainFrame: false, pageURL: page))
+    #expect(!kept.matches(origin: "https://embed.example:8443", isMainFrame: true, pageURL: page))
+    #expect(!kept.matches(origin: "https://embed.example", isMainFrame: false, pageURL: page))
+    #expect(!kept.matches(origin: "https://watch.example", isMainFrame: true, pageURL: URL(string: "https://watch.example/v?id=2")))
+    for invalid in ["file:///a", "https:///a", "https://user@watch.example", "https://watch.example/" + String(repeating: "a", count: 4096)] {
+      #expect(PageMediaRestore.cleanURL(URL(string: invalid)) == nil)
+    }
+  }
+}
+
 struct PageMediaCommandTests {
   @Test func onlyTheDepartureCarriesWhenLeavingBegan() throws {
     let depart = try #require(PageMediaCommand.depart.script(token: "abc123def0", seconds: 0, stamp: 3, clock: 900, leftAt: 850))

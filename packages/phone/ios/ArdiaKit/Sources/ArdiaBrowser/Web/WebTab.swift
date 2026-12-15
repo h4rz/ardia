@@ -499,6 +499,7 @@ public final class WebTab: DiscardablePage, Identifiable {
 
   public func discard() {
     guard let webView else { return }
+    engine?.onDiscard?(id, webView.url ?? url)
     saveState()
     dismissFindInPage()
     isFindingInPage = false

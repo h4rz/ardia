@@ -24,6 +24,11 @@ final class WebMedia {
     var startedAt: TimeInterval
     var startedWallMs: Double
     var pausedAt: TimeInterval?
+
+    var position: Double {
+      let elapsed = report.state == .playing ? max(0, ProcessInfo.processInfo.systemUptime - updatedAt) : 0
+      return report.position + elapsed * report.rate
+    }
   }
 
   struct KnownFrame {
@@ -40,6 +45,7 @@ final class WebMedia {
 
   private(set) var settings: PageMediaSettings
   private var frames: [String: [String: Frame]] = [:]
+  private var restores: [String: (kept: PageMediaRestore, applied: Bool)] = [:]
   private var known: [String: [String: KnownFrame]] = [:]
   private var retentionCheck = 0
   private var answeredSince: [String: TimeInterval] = [:]
@@ -96,12 +102,43 @@ final class WebMedia {
   var scripts: [WKUserScript] {
     [
       WKUserScript(source: PageMediaScript.source(keepsPlaying: settings.keepsPlaying), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page),
+      WKUserScript(source: PageMediaRestore.script, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page),
       WKUserScript(source: PageVideoButtonScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page),
     ]
   }
 
   func attach(to controller: WKUserContentController) {
     controller.add(WebMediaMessages(media: self), contentWorld: .page, name: PageMediaScript.handlerName)
+    controller.addScriptMessageHandler(WebMediaRestoreMessages(media: self), contentWorld: .page, name: "ardiaMediaRestore")
+  }
+
+  private func origin(_ frame: WKFrameInfo) -> String {
+    let origin = frame.securityOrigin
+    return SitePermissions.origin(scheme: origin.protocol, host: origin.host, port: origin.port)
+  }
+
+  func discarded(_ pageID: String, url: URL?) {
+    if let frame = best(pageID), PageMediaRestore.played(frame.report) {
+      let snapshot = PageMediaRestore.from(frame.report, position: frame.position, url: url, frameOrigin: origin(frame.frame))
+      restores[pageID] = snapshot.map { ($0, false) }
+    } else {
+      visited(pageID, url: url)
+      restores[pageID]?.applied = false
+    }
+    pageEnded(pageID)
+  }
+
+  func visited(_ pageID: String, url: URL?) {
+    if restores[pageID]?.kept.matchesURL(url) == false { restores[pageID] = nil }
+  }
+
+  func restoreReply(_ message: WKScriptMessage) -> [String: Any]? {
+    guard let body = message.body as? [String: Any], let type = body["type"] as? String, type == "hello" || type == "done",
+          let pageID = host.pageID(message.webView), let restore = restores[pageID], !restore.applied,
+          restore.kept.matches(origin: origin(message.frameInfo), isMainFrame: message.frameInfo.isMainFrame, pageURL: message.webView?.url) else { return nil }
+    if type == "hello" { return restore.kept.answer }
+    restores[pageID]?.applied = true
+    return nil
   }
 
   static func storedSettings(_ defaults: UserDefaults) -> PageMediaSettings {
@@ -265,6 +302,7 @@ final class WebMedia {
   }
 
   func forget(_ pageID: String) {
+    restores[pageID] = nil
     answeredSince[pageID] = nil
     returning.forget(pageID)
     known[pageID] = nil
@@ -305,9 +343,8 @@ final class WebMedia {
   func clock(_ pageID: String) -> VideoClock? {
     guard let frame = best(pageID), frame.report.isFullscreen, frame.report.hasVideo, frame.report.state != .none else { return nil }
     let playing = frame.report.state == .playing
-    let moved = playing ? max(0, ProcessInfo.processInfo.systemUptime - frame.updatedAt) * frame.report.rate : 0
     let duration = frame.report.duration
-    let position = duration.map { min(frame.report.position + moved, $0) } ?? frame.report.position + moved
+    let position = duration.map { min(frame.position, $0) } ?? frame.position
     return VideoClock(position: position, duration: duration, playing: playing)
   }
 
