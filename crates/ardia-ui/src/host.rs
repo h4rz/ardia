@@ -4,7 +4,7 @@ use ardia_engine::{
     AutofillPromptAction, DownloadCommand, NativeViewHandle, PasswordPromptAction, PermissionResult,
 };
 use ardia_state::new_tab_extensions::NewTabChoice;
-use ardia_state::{Action, BrowserStore, ProfileId, TabId, WindowId};
+use ardia_state::{Action, BrowserState, BrowserStore, ProfileId, TabId, WindowId};
 use ardia_theme::IconTheme;
 use futures::channel::oneshot;
 use gpui::{AnyWindowHandle, App, ExternalWindowHandle, Image, Window};
@@ -340,6 +340,14 @@ pub trait UiHost: Send + Sync + 'static {
 
     fn extension_new_tab_page(&self, _window_id: &WindowId, _tab_id: &TabId) -> Option<String> {
         None
+    }
+
+    fn close_leaves_empty_window(&self, state: &BrowserState, tab: &TabId) -> bool {
+        state.leaves_empty_window(tab)
+            && !state.tabs.get(tab).is_some_and(|tab| {
+                let home = self.extension_new_tab_page(&tab.window_id, &tab.id);
+                crate::content::toolbar::shows_extension_new_tab_page(Some(&**tab), home.as_deref())
+            })
     }
 
     fn opened_new_tab_home(&self, _tab_id: &TabId, _home: &NewTabChoice) {}

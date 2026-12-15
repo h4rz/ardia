@@ -13,6 +13,7 @@ use ardia_engine::{
     NativeView, NativeWindow, Rect,
 };
 use ardia_state::actions::{Action, ActionError, Outcome};
+use ardia_state::settings::NewTabOpens;
 use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserStore, Interest, ProfileId, TabId, Topics, Update, WindowId};
 use ardia_theme::IconTheme;
@@ -1739,6 +1740,7 @@ impl AppCoordinator {
 
     pub(crate) fn dispatch_quietly(&self, action: Action) -> Option<Outcome> {
         let name = action_name(&action);
+        let closing_tabs = matches!(action, Action::CloseTabs { .. });
         let closing = self.pages_closed_by(&action);
         let intent = match &action {
             Action::DeleteProfile { .. }
@@ -1757,6 +1759,7 @@ impl AppCoordinator {
                 self.cancel_ended_downloads(&outcome);
                 self.retire_unloaded(&closing.unloaded);
                 self.follow_through(intent, &outcome);
+                self.open_replacement_tab_home(closing_tabs, &outcome);
                 Some(outcome)
             }
             Err(problem) => {
@@ -1853,6 +1856,7 @@ impl AppCoordinator {
             }),
             _ => None,
         };
+        let closing_tabs = matches!(action, Action::CloseTabs { .. });
         let outcome = self.store.dispatch(action)?;
         if let Some((from, at)) = click
             && let Some(shown) = self.store.snapshot().active_tab(from.window_id.as_str())
@@ -1890,7 +1894,17 @@ impl AppCoordinator {
         {
             self.effect(ShellEffect::FocusWindow { window });
         }
+        self.open_replacement_tab_home(closing_tabs, &outcome);
         Ok(outcome)
+    }
+
+    fn open_replacement_tab_home(&self, closing_tabs: bool, outcome: &Outcome) {
+        if closing_tabs
+            && let Some(tab) = &outcome.tab
+            && self.store.snapshot().settings.new_tab_opens() == NewTabOpens::Page
+        {
+            self.open_new_tab_home_in(tab);
+        }
     }
 
     fn follow_through(&self, intent: Intent, outcome: &Outcome) {

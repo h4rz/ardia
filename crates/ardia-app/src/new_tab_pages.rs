@@ -286,7 +286,14 @@ impl AppCoordinator {
     }
 
     pub(crate) fn note_new_tab_page_opened(&self, tab: &TabId, choice: &NewTabChoice) {
-        self.bridge.lock().new_tab_pages.note_opened(tab, choice);
+        let mut bridge = self.bridge.lock();
+        bridge.new_tab_pages.note_opened(tab, choice);
+        if choice.url.is_some()
+            && let Some(runtime) = bridge.tab_runtime.get_mut(tab)
+        {
+            runtime.back_to_new_tab = false;
+            runtime.new_tab_shown = None;
+        }
     }
 
     pub(crate) fn note_typed_new_tab_page(&self, tab: &TabId, input: &str) {

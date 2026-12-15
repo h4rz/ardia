@@ -907,7 +907,7 @@ impl BrowserWindowView {
                     if self.state.split_of(tab.as_str()).is_some() {
                         ardia_telemetry::counts::count("split_pane_closes");
                     }
-                    let leaves_empty = self.state.leaves_empty_window(&tab);
+                    let leaves_empty = self.host.close_leaves_empty_window(&self.state, &tab);
                     if leaves_empty {
                         ardia_telemetry::counts::count(close_kept_window_field(from_menu()));
                     }
@@ -1729,7 +1729,7 @@ impl BrowserWindowView {
         if self.state.split_of(tab.as_str()).is_some() {
             ardia_telemetry::counts::count("split_pane_closes");
         }
-        let leaves_empty = self.state.leaves_empty_window(&tab);
+        let leaves_empty = self.host.close_leaves_empty_window(&self.state, &tab);
         self.dispatch(
             Action::CloseTabs {
                 tabs: vec![tab.clone()],

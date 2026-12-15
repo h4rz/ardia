@@ -434,6 +434,71 @@ fn a_direct_visit_to_the_override_address_shows_the_address() {
 }
 
 #[test]
+fn closing_the_last_regular_tab_opens_the_extensions_new_tab_page() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::ready(true, true);
+    h.settings(SettingsPatch::new().set("warnBeforeClosingLastTab", false));
+    let main = h.window();
+    let open = |url: &str| {
+        h.app
+            .dispatch_action(Action::NewTab {
+                window: main.clone(),
+                tab: NewTab {
+                    url: Some(url.into()),
+                    ..NewTab::default()
+                },
+            })
+            .expect("open")
+            .tab
+            .expect("a tab")
+    };
+    let launch = h.active(&main);
+    let pinned = open("https://app.example/");
+    let regular = open("https://a.example/");
+    h.app
+        .dispatch_action(Action::PinTabs {
+            tabs: vec![pinned.clone()],
+            pin: Some(ardia_state::model::TabPin::TILE),
+        })
+        .expect("pin");
+    for tab in [launch, pinned] {
+        h.app
+            .dispatch_action(Action::CloseTabs {
+                tabs: vec![tab],
+                last_closes_window: false,
+            })
+            .expect("close");
+    }
+    h.app
+        .dispatch_action(Action::ActivateTab {
+            tab: regular.clone(),
+        })
+        .expect("activate");
+    let state = h.app.store().snapshot();
+    assert!(state.leaves_empty_window(&regular));
+    let replacement = h
+        .app
+        .dispatch_action(Action::CloseTabs {
+            last_closes_window: !h.app.close_leaves_empty_window(&state, &regular),
+            tabs: vec![regular],
+        })
+        .expect("close the last regular tab")
+        .tab
+        .expect("a replacement tab");
+    assert_eq!(h.active(&main), replacement);
+    assert_eq!(h.url(&replacement), dial_page());
+    assert_eq!(
+        h.app.extension_new_tab_page(&main, &replacement),
+        Some(dial_page())
+    );
+    assert!(!h.app.back_to_new_tab(&replacement));
+    h.app
+        .run_command("closeTab", None)
+        .expect("close the replacement");
+    assert!(!h.app.store().snapshot().windows.contains_key(&main));
+}
+
+#[test]
 fn reset_pinned_tab_returns_to_the_extensions_own_new_tab_page() {
     let _scope = ardia_app::control_scope::ControlScope::isolated();
     let h = Harness::ready(true, true);

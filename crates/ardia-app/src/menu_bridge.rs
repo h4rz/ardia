@@ -519,7 +519,7 @@ impl AppCoordinator {
                     return ran;
                 }
                 let tab = need_tab()?;
-                let leaves_empty = crate::close_warnings::leaves_empty_window(&state, &tab);
+                let leaves_empty = self.close_leaves_empty_window(&state, &tab);
                 if leaves_empty {
                     ardia_telemetry::counts::count("close_tab_menu_kept_window");
                 }
