@@ -3,10 +3,16 @@ use super::*;
 pub const CLEAR_SELECTED_TAB_CLOSES: &str = "clear_selected_tab_closes";
 
 impl BrowserState {
-    pub fn clearable_unpinned(&self, window: &str, unpinned: Vec<TabId>) -> Vec<TabId> {
+    pub fn clearable_unpinned(&self, window: &str) -> Vec<TabId> {
+        let view = self.view_tabs(window, None);
+        let unpinned: Vec<TabId> = view
+            .iter()
+            .filter(|t| !self.in_pinned_container(t.id.as_str()))
+            .map(|t| t.id.clone())
+            .collect();
         let active = self.active_tab(window).map(|t| &t.id);
         let mut kept = HashSet::new();
-        for tab in self.view_tabs(window, None) {
+        for tab in view {
             let page = crate::pin_share::holder_of_page(Some(tab))
                 .and_then(|id| self.tabs.get(id))
                 .unwrap_or(tab);
@@ -37,19 +43,7 @@ impl BrowserState {
 impl Tx<'_> {
     pub(super) fn clear_unpinned(&mut self, window: &WindowId) -> Result<usize, ActionError> {
         let w = self.require_window(window)?;
-        let unpinned = w
-            .tab_ids
-            .iter()
-            .filter(|t| {
-                self.s
-                    .tabs
-                    .get(*t)
-                    .is_some_and(|t| t.profile_id == w.profile_id)
-            })
-            .filter(|t| !self.s.in_pinned_container(t.as_str()))
-            .cloned()
-            .collect();
-        let cleared = self.s.clearable_unpinned(window.as_str(), unpinned);
+        let cleared = self.s.clearable_unpinned(window.as_str());
         let selected_cleared = w.active_tab().is_some_and(|a| cleared.contains(a));
         let closed = self.close_undoably(window, cleared, true)?;
         if selected_cleared && closed > 0 {
@@ -285,15 +279,12 @@ impl Tx<'_> {
             .selected
             .filter(|s| self.s.tabs.get(s).is_some_and(|t| t.window_id == *window))
         {
-            let refill = self.s.active_tab(window.as_str()).map(|t| t.id.clone());
-            if let Some(refill) = refill
-                && !snapshot.tab_order.contains(&refill)
-                && self
-                    .s
-                    .fresh_tab_returns_to(refill.as_str(), selected.as_str())
-            {
-                self.cancel_fresh_tab(&refill, &selected)?;
-            } else {
+            let refill = self
+                .s
+                .active_tab(window.as_str())
+                .map(|t| t.id.clone())
+                .filter(|t| !snapshot.tab_order.contains(t));
+            if !refill.is_some_and(|refill| self.cancel_fresh_tab(&refill, &selected).is_ok()) {
                 self.activate(&selected);
             }
         }

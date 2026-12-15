@@ -441,12 +441,7 @@ fn build_sections(
 }
 
 pub fn clearable(state: &BrowserState, window: &str) -> Vec<TabId> {
-    clearable_in(&sections(state, window), state, window)
-}
-
-pub fn clearable_in(sections: &Sections, state: &BrowserState, window: &str) -> Vec<TabId> {
-    let unpinned = sections.unpinned.iter().flat_map(Entry::tab_ids).collect();
-    state.clearable_unpinned(window, unpinned)
+    state.clearable_unpinned(window)
 }
 
 pub fn entry_holds(entry: &Entry, tab: &TabId) -> bool {
@@ -927,5 +922,11 @@ mod tests {
         assert!(!ids.contains(&b));
         assert!(!ids.contains(&c));
         assert_eq!(ids.len(), 1);
+        world.act(Action::CloseTabs {
+            tabs: ids,
+            last_closes_window: false,
+        });
+        let ids = clearable(&world.state, window.as_str());
+        assert!(ids.contains(&b) && ids.contains(&c) && ids.len() == 2);
     }
 }
