@@ -16,6 +16,7 @@ use crate::msg::{MenuTarget, Msg};
 use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::{IconButton, progress_ring, tooltip};
 use crate::primitives::icons::{Icon, icon};
+use crate::window::caption_buttons::sidebar_lights;
 use crate::window::chrome::Chrome;
 use crate::window::page_overlays::HistoryDirection;
 
@@ -167,9 +168,19 @@ fn mac_toggle_x() -> f32 {
     TOOLS_TOGGLE_X.max(mac_lights_end() + TOOLS_PLATE / 2.0)
 }
 
+fn keeps_lights_gap(c: &Chrome) -> bool {
+    if !c.window.is_full_screen() {
+        return !c.layout.lights_in_toolbar();
+    }
+    crate::window::caption_buttons::platform() == Platform::Mac
+        && !c.layout.page_full_screen
+        && c.state.settings.full_screen_window_buttons
+            == ardia_state::settings::FullScreenWindowButtons::Sidebar
+}
+
 fn dia_leading_overhang(c: &Chrome) -> f32 {
     if crate::window::caption_buttons::platform() == Platform::Mac {
-        if c.layout.trailing || c.window.is_full_screen() {
+        if !keeps_lights_gap(c) {
             return 0.0;
         }
         return (mac_lights_end() - INDICATOR_X).max(0.0);
@@ -660,7 +671,7 @@ fn arc_lights_hidden(c: &Chrome) -> bool {
     use crate::window::caption_buttons::{Spot, placement, platform};
     let platform = platform();
     if platform == Platform::Mac {
-        return c.window.is_full_screen();
+        return !keeps_lights_gap(c);
     }
     if platform == Platform::Linux {
         let placed = placement(platform, Spot::of(c.layout), false, window_frame(c));
@@ -890,6 +901,10 @@ pub fn header(c: &Chrome) -> AnyElement {
     if c.layout.header <= sidebar::INSET {
         return base.into_any_element();
     }
+    let gap = keeps_lights_gap(c);
+    let base = base.when(gap && c.window.is_full_screen(), |this| {
+        this.children(sidebar_lights(c, lights_y(c)))
+    });
     if arc {
         let show_incognito = crate::content::toolbar::incognito_cue_placement(c)
             == crate::content::toolbar::IncognitoCuePlacement::SidebarHeader;
@@ -925,7 +940,7 @@ pub fn header(c: &Chrome) -> AnyElement {
             .into_any_element();
     }
     let profile_shown = !ardia_theme::theme_look::hides("profile");
-    let centred = c.window.is_full_screen() || c.layout.lights_in_toolbar();
+    let centred = !gap;
     let sides = if centred { 2.0 } else { 1.0 };
     let menu_room = header_menu_room(c);
     let actions_here = !downloads_in_footer(c);

@@ -1860,6 +1860,35 @@ fn check_mac_header(
 }
 
 #[gpui::test]
+fn mac_full_screen_sidebar_buttons_restore_the_windowed_toggle_position(cx: &mut TestAppContext) {
+    draw_as(Some(Platform::Mac));
+    let browser = Browser::open(cx);
+    set(&browser, cx, "addressBar", "sidebar");
+    let row = Row {
+        browser: &browser,
+        case: "Mac full screen".into(),
+    };
+    let toggle = "arc-sidebar-toggle";
+    let windowed = row.at(cx, toggle).center().x;
+    browser
+        .handle
+        .update(cx, |_, window, _| window.toggle_fullscreen())
+        .expect("the window is open");
+    cx.run_until_parked();
+    browser.redraw(cx);
+    row.absent(cx, &LIGHTS);
+    assert!(row.at(cx, toggle).center().x < windowed);
+
+    set(&browser, cx, "fullScreenWindowButtons", "sidebar");
+    row.left_to_right(cx, &[LIGHTS[0], LIGHTS[1], LIGHTS[2], toggle]);
+    assert_eq!(row.at(cx, toggle).center().x, windowed);
+    browser.click(cx, "traffic-light-zoom");
+    browser.redraw(cx);
+    row.absent(cx, &LIGHTS);
+    draw_as(None);
+}
+
+#[gpui::test]
 fn mac_window_buttons_clear_navigation_at_each_sidebar_width_and_scale(cx: &mut TestAppContext) {
     use super::support::{apply_settings_and_redraw, float_the_sidebar};
 

@@ -40,6 +40,12 @@ pub enum Control {
     ZoomLight,
 }
 
+const TRAFFIC_LIGHTS: [Control; 3] = [
+    Control::CloseLight,
+    Control::MinimizeLight,
+    Control::ZoomLight,
+];
+
 impl Control {
     pub fn area(self) -> Option<WindowControlArea> {
         match self {
@@ -230,11 +236,7 @@ pub fn sides(platform: Platform, maximized: bool, frame: WindowFrame) -> Sides {
         WindowButtons::Native => native_sides(layout, maximized),
         WindowButtons::TrafficLights => Sides {
             leading: Vec::new(),
-            trailing: vec![
-                Control::CloseLight,
-                Control::MinimizeLight,
-                Control::ZoomLight,
-            ],
+            trailing: TRAFFIC_LIGHTS.to_vec(),
         },
         WindowButtons::Hidden => Sides::default(),
     }
@@ -544,6 +546,7 @@ pub fn press_caption(control: Control, close: &CloseWith, window: &mut Window, c
 fn act(control: Control, close: &CloseWith, window: &mut Window, cx: &mut App) {
     match control {
         Control::Minimize | Control::MinimizeLight => window.minimize_window(),
+        Control::ZoomLight if window.is_fullscreen() => window.toggle_fullscreen(),
         Control::Maximize | Control::Restore | Control::ZoomLight => window.zoom_window(),
         Control::Close | Control::CloseLight => close(window, cx),
         Control::Menu => {}
@@ -674,6 +677,19 @@ const CLOSE_MARK: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 
 const MINIMIZE_MARK: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.35\" stroke-linecap=\"round\"><path d=\"M2 5h6\"/></svg>";
 const ZOOM_MARK: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.35\" stroke-linecap=\"round\"><path d=\"M2 5h6M5 2v6\"/></svg>";
 
+pub(crate) fn sidebar_lights(c: &Chrome, y: f32) -> impl Iterator<Item = AnyElement> {
+    let close = closes_the_browser_window(c);
+    let dark = c.p.dark;
+    let pitch = LIGHT_PITCH / crate::scale::current();
+    TRAFFIC_LIGHTS
+        .into_iter()
+        .enumerate()
+        .map(move |(i, control)| {
+            let x = ardia_theme::layout::lights::X + i as f32 * pitch;
+            traffic_light(control, [x, y], dark, std::rc::Rc::clone(&close))
+        })
+}
+
 pub fn traffic_light(
     control: Control,
     center: [f32; 2],
@@ -688,16 +704,24 @@ pub fn traffic_light(
         Control::MinimizeLight => MINIMIZE_MARK,
         _ => ZOOM_MARK,
     };
-    let light = placed_sized(selector, center, LIGHT, LIGHT)
+    let mac = platform() == Platform::Mac;
+    let scale = if mac { crate::scale::current() } else { 1.0 };
+    let diameter = LIGHT / scale;
+    let label = if mac && control == Control::ZoomLight {
+        "Exit Full Screen"
+    } else {
+        control.label()
+    };
+    let light = placed_sized(selector, center, diameter, diameter)
         .id(selector)
         .group(selector)
-        .a11y_button(control.label())
+        .a11y_button(label)
         .on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
             press_caption(control, &pressed_with, window, cx)
         })
-        .size(px(LIGHT))
-        .rounded(px(LIGHT / 2.0))
-        .border(px(LIGHT_RIM))
+        .size(px(diameter))
+        .rounded(px(diameter / 2.0))
+        .border(px(LIGHT_RIM / scale))
         .border_color(art.rim)
         .bg(linear_gradient(
             180.0,
@@ -714,7 +738,7 @@ pub fn traffic_light(
                 .debug_selector(move || format!("{selector}-mark"))
                 .data(mark.as_bytes())
                 .flex_none()
-                .size(px(LIGHT_MARK))
+                .size(px(LIGHT_MARK / scale))
                 .text_color(gpui::hsla(0.0, 0.0, 0.0, 0.65))
                 .opacity(0.0)
                 .group_hover(selector, |style| style.opacity(1.0)),

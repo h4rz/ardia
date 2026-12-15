@@ -947,6 +947,19 @@
   "synced": false
  },
  {
+  "key": "fullScreenWindowButtons",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "hidden",
+    "sidebar"
+   ]
+  },
+  "default": "hidden",
+  "writable": true,
+  "synced": false
+ },
+ {
   "key": "glassTintWithTheme",
   "schema": {
    "type": "boolean"

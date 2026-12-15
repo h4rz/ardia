@@ -33,6 +33,7 @@ string_enum!(SidebarTextContrast { Auto = "auto", Standard = "standard", High = 
 string_enum!(SelectedTopApp { Ring = "ring", Fill = "fill", Outline = "outline" } default Ring);
 string_enum!(InterfaceStyle { Glass = "glass", Classic = "classic" } default Glass);
 string_enum!(WindowButtons { Native = "native", TrafficLights = "trafficLights", Hidden = "hidden" } default Native);
+string_enum!(FullScreenWindowButtons { Hidden = "hidden", Sidebar = "sidebar" } default Hidden);
 string_enum!(BatterySaverWhen { LowBattery = "lowBattery", Unplugged = "unplugged", Never = "never" } default LowBattery);
 string_enum!(UnloadProfilesAfter { Never = "never", FiveMinutes = "5m", FifteenMinutes = "15m", OneHour = "1h", TwoHours = "2h" } default FifteenMinutes);
 string_enum!(MemorySaverMode { Moderate = "moderate", Balanced = "balanced", Maximum = "maximum" } default Balanced);
@@ -447,6 +448,7 @@ settings! {
     element_outlines: "elementOutlines" => bool = true, any, true;
     interface_style: "interfaceStyle" => InterfaceStyle = InterfaceStyle::Glass, any, true;
     window_buttons: "windowButtons" => WindowButtons = WindowButtons::Native, any, false;
+    full_screen_window_buttons: "fullScreenWindowButtons" => FullScreenWindowButtons = FullScreenWindowButtons::Hidden, any, false;
     glass_tint_with_theme: "glassTintWithTheme" => bool = false, any, true;
     glass_tint_amount: "glassTintAmount" => f64 = 0.8, fraction, true;
     fade_unloaded_tabs: "fadeUnloadedTabs" => bool = false, any, true;
@@ -877,7 +879,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 150);
+        assert_eq!(SETTINGS.len(), 151);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 18);
     }
 

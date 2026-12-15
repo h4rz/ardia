@@ -56,6 +56,8 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   one the user added in Settings).
 - `interfaceScale` (0.8 to 1.5 in steps of 0.05, default 1; this Mac only, not synced) is Settings › Appearance ›
   Interface size: it scales the whole app's UI, not web pages, and applies live.
+- `fullScreenWindowButtons` (`"hidden"` by default, or `"sidebar"`) controls whether the window buttons appear
+  in the sidebar header in full screen on macOS. The choice applies only to this Mac.
 - `sidebarTextSize` (`default`, `large`, `larger`, or a whole number of points from 11 to 20; this Mac only, not
   synced) and `sidebarTextContrast` (`auto` follows macOS Increase Contrast, `standard`, `high`) are Settings ›
   Appearance › Size and text. Default is 13 pt titles, Large 15 and Larger 17; any other size from 11 to 20 pt is a

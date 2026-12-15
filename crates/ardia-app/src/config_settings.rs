@@ -105,6 +105,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("elementOutlines", "must be true or false"),
     ("interfaceStyle", "must be glass or classic"),
     ("windowButtons", "must be native, trafficLights or hidden"),
+    ("fullScreenWindowButtons", "must be hidden or sidebar"),
     ("glassTintWithTheme", "must be true or false"),
     ("glassTintAmount", "must be a number from 0 to 1"),
     ("fadeUnloadedTabs", "must be true or false"),

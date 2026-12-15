@@ -76,6 +76,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "elementOutlines",
     "interfaceStyle",
     "windowButtons",
+    "fullScreenWindowButtons",
     "glassTintWithTheme",
     "glassTintAmount",
     "fadeUnloadedTabs",

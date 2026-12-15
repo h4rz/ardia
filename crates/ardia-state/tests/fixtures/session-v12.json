@@ -857,6 +857,7 @@
   "extensionSidePanelWidth": 360,
   "fadeUnloadedTabs": false,
   "folderStyle": "profile",
+  "fullScreenWindowButtons": "hidden",
   "glassTintAmount": 0.17,
   "glassTintWithTheme": true,
   "hideToolbarWhileScrolling": false,
