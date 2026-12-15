@@ -96,6 +96,12 @@ pub(crate) struct LookBaseline {
     theme: Option<Arc<ProfileTheme>>,
 }
 
+#[derive(Default)]
+struct ImportHistory {
+    sources: Vec<String>,
+    kept: Option<crate::host_data::ImportProgress>,
+}
+
 pub struct OnboardingWindowView {
     pub(crate) host: Arc<dyn UiHost>,
     pub(crate) state: Arc<BrowserState>,
@@ -121,7 +127,8 @@ pub struct OnboardingWindowView {
     pub(crate) intro_muted: bool,
     pub(crate) importing: Option<Source>,
     pub(crate) import_after: Option<u64>,
-    pub(crate) import_kept: std::cell::RefCell<Option<crate::host_data::ImportProgress>>,
+    imports: std::cell::RefCell<ImportHistory>,
+    extra_import: Option<String>,
     _import_window: gpui::Subscription,
     pub(crate) intro_started: Instant,
     pub(crate) intro_skipped: Option<Instant>,
@@ -225,7 +232,8 @@ impl OnboardingWindowView {
             intro_muted: false,
             importing: None,
             import_after: None,
-            import_kept: std::cell::RefCell::new(None),
+            imports: Default::default(),
+            extra_import: None,
             _import_window: cx
                 .observe_global::<crate::import::ImportWindowOpen>(Self::on_import_window),
             intro_started: crate::sidebar::motion_clock::now(),
@@ -814,29 +822,60 @@ impl OnboardingWindowView {
             _ => {}
         }
         self.importing = Some(source);
-        self.import_after = self.host.import_progress().map(|p| p.run);
-        self.import_kept.replace(None);
+        self.imports.get_mut().kept = None;
+        self.extra_import = None;
         let tile = self.tiles.iter().find(|t| t.source == source);
         let id = tile.and_then(|t| t.import_id).unwrap_or(source.key());
         let name = tile
             .filter(|t| t.found)
             .map_or(source.name(), |t| t.name.as_str());
         crate::import::request_source(id, name, cx);
+        self.show_import(cx);
+    }
+
+    fn open_another_import(&mut self, cx: &mut Context<Self>) {
+        ardia_telemetry::counts::count("onboarding_extra_imports");
+        let browsers = self.host.import_browsers().unwrap_or_default();
+        let imported = &self.imports.get_mut().sources;
+        let mut next = "another browser".to_owned();
+        for tile in source::found_tiles(&self.tiles) {
+            let id = tile.import_id.unwrap_or(tile.source.key());
+            let browser = browsers.iter().find(|b| b.id == id);
+            if imported.contains(&tile.name) || browser.is_some_and(|b| imported.contains(&b.name))
+            {
+                continue;
+            }
+            crate::import::request_source(id, &tile.name, cx);
+            next = tile.name;
+            break;
+        }
+        self.extra_import = Some(next);
+        self.show_import(cx);
+    }
+
+    fn show_import(&mut self, cx: &mut Context<Self>) {
+        self.import_after = self.host.import_progress().map(|p| p.run);
         self.host.open_utility_window(UtilityWindowKind::Import);
         cx.notify();
     }
 
     pub(crate) fn this_import(&self) -> Option<crate::host_data::ImportProgress> {
         self.importing?;
-        if let Some(kept) = self.import_kept.borrow().clone() {
-            return Some(kept);
+        let mut imports = self.imports.borrow_mut();
+        if let Some(kept) = &imports.kept
+            && self.import_after.is_none_or(|after| kept.run > after)
+        {
+            return Some(kept.clone());
         }
         let progress = self
             .host
             .import_progress()
             .filter(|p| self.import_after.is_none_or(|after| p.run > after))?;
         if progress.succeeded() && crate::import::failures(&progress).is_empty() {
-            self.import_kept.replace(Some(progress.clone()));
+            if !self.flow.redo && !imports.sources.contains(&progress.source) {
+                imports.sources.push(progress.source.clone());
+            }
+            imports.kept = Some(progress.clone());
         }
         Some(progress)
     }
@@ -848,13 +887,13 @@ impl OnboardingWindowView {
         if open || self.importing.is_none() {
             return;
         }
-        if !self
-            .this_import()
-            .is_some_and(|p| p.succeeded() && crate::import::failures(&p).is_empty())
-        {
+        let _ = self.this_import();
+        self.import_after = None;
+        self.extra_import = None;
+        if self.imports.get_mut().kept.is_none() {
             self.importing = None;
-            cx.notify();
         }
+        cx.notify();
     }
 
     pub(crate) fn pin_sites(&mut self, ids: &[String]) {

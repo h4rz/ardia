@@ -711,10 +711,14 @@ impl OnboardingWindowView {
             p.finished && (p.error.is_some() || !crate::import::failures(p).is_empty())
         });
         let succeeded = finished && !failed;
-        let running = tile
-            .as_ref()
-            .is_some_and(|t| can_import && self.importing == Some(t.source) && !failed);
+        let running =
+            can_import && self.importing == source && (!failed || self.extra_import.is_some());
         let done = running && succeeded;
+        let another = done
+            && !self.flow.redo
+            && !cx
+                .try_global::<crate::import::ImportWindowOpen>()
+                .is_some_and(|o| o.0);
         let list_shown = tile.is_none() && !fresh && !found.is_empty();
         let preset = tile
             .as_ref()
@@ -724,13 +728,20 @@ impl OnboardingWindowView {
         let tag = format!("Starts out {}-style", preset.name());
         let caption = match (&tile, fresh) {
             (Some(t), _) if can_import => Some(Caption::Import {
-                busy: running,
-                name: t.name.clone(),
+                busy: running && !another,
+                name: if another {
+                    "another browser".into()
+                } else if running && let Some(next) = &self.extra_import {
+                    progress.as_ref().map_or(next, |p| &p.source).clone()
+                } else {
+                    t.name.clone()
+                },
                 done,
-                from: progress
-                    .as_ref()
-                    .filter(|_| done)
-                    .map_or_else(|| t.name.clone(), |p| p.source.clone()),
+                from: match self.imports.borrow().sources.as_slice() {
+                    [] | [_] => progress.as_ref().map_or(&t.name, |p| &p.source).clone(),
+                    [first, second] => format!("{first} and {second}"),
+                    names => format!("{} browsers", names.len()),
+                },
             }),
             (Some(_), _) | (None, true) => Some(Caption::Tag(tag)),
             _ => None,
@@ -975,6 +986,7 @@ impl OnboardingWindowView {
                                 .gap(px(space::S))
                                 .child(
                                     div()
+                                        .truncate()
                                         .text_size(px(crate::primitives::tokens::type_size::body()))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(ink.title)
@@ -1008,12 +1020,20 @@ impl OnboardingWindowView {
                                 && let Some(source) = selected
                             {
                                 parts::secondary_button(
-                                    "onboarding-import",
+                                    if another {
+                                        "onboarding-import-another"
+                                    } else {
+                                        "onboarding-import"
+                                    },
                                     title,
                                     true,
                                     &ink,
                                     self.listen(cx, move |this, _, cx| {
-                                        this.open_import(source, cx)
+                                        if another {
+                                            this.open_another_import(cx)
+                                        } else {
+                                            this.open_import(source, cx)
+                                        }
                                     }),
                                 )
                             } else {
@@ -1031,7 +1051,7 @@ impl OnboardingWindowView {
                                 .into_any_element()
                         });
                         div()
-                            .w(px(FLOW_TEXT_WIDTH))
+                            .w(px(ROW_WIDTH))
                             .flex()
                             .flex_col()
                             .items_center()
