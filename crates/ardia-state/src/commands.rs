@@ -380,6 +380,7 @@ const PINS: &[Variant] = &[
     variant("tile", "Move Pinned Tab to Top Apps"),
     variant("row", "Move to Top Apps"),
 ];
+const MOVE_TO_WINDOW: &[Variant] = &[variant("new", "Move Tab to New Window").symbol("macwindow")];
 const BOOKMARKS_BAR: &[Variant] = &[
     variant("always", "Always"),
     variant("newTab", "On New Tab Only"),
@@ -619,7 +620,9 @@ pub const COMMANDS: &[CommandSpec] = &[
         .symbol("plus.square.on.square")
         .window_off(),
     spec(Command::MoveTabToProfile, "Move Tab to Profile").window_off(),
-    spec(Command::MoveTabToWindow, "Move Tab to Window").window_off(),
+    spec(Command::MoveTabToWindow, "Move Tab to Window")
+        .window_off()
+        .variants(MOVE_TO_WINDOW),
     spec(Command::BookmarkPage, "Add to Bookmarks…")
         .symbol("bookmark")
         .keys(&["⌘D"])

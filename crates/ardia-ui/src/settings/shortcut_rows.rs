@@ -4,9 +4,10 @@ use gpui::SharedString;
 
 use crate::settings::panes::{menu_position, profile_shortcut_rows};
 
-const EXPANDED: [Command; 3] = [
+const EXPANDED: [Command; 4] = [
     Command::TabSwitcher,
     Command::SelectTab,
+    Command::MoveTabToWindow,
     Command::PlaybackSpeed,
 ];
 

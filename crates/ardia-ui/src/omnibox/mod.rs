@@ -309,6 +309,22 @@ fn window_actions(state: &BrowserState, window: Option<&str>) -> Vec<CommandActi
             });
         }
     }
+    if state.window(window).is_some_and(|w| {
+        w.kind == ardia_state::windows::WindowKind::Main
+            && !w.profile_id.is_incognito()
+            && w.tab_ids.len() >= 2
+    }) {
+        let id = format!("{}:new", Command::MoveTabToWindow.id());
+        rows.push(CommandAction {
+            title: Command::MoveTabToWindow
+                .spec()
+                .command_bar_title(Some("new")),
+            hint: None,
+            icon: spec_symbol(Command::MoveTabToWindow, Some("new")),
+            keywords: keyword_strings(&id),
+            id,
+        });
+    }
     rows.extend(mute_actions(state, window));
     rows.extend(crate::media::speed::command_actions(state, window));
     rows
@@ -351,7 +367,11 @@ fn spec_symbol(command: Command, arg: Option<&str>) -> Option<String> {
 fn needs_a_window(command: Command) -> bool {
     matches!(
         command,
-        Command::CloseDuplicateTabs | Command::SortTabs | Command::ToggleMute | Command::TidyPins
+        Command::CloseDuplicateTabs
+            | Command::MoveTabToWindow
+            | Command::SortTabs
+            | Command::ToggleMute
+            | Command::TidyPins
     )
 }
 
