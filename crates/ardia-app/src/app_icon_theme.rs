@@ -183,24 +183,29 @@ impl AppCoordinator {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use super::*;
     use crate::app_icon_choice::preview;
 
     #[test]
     fn theme_override_activates_only_for_regular_default_icon_and_updates_preview() {
-        static TEST_LOCK: Mutex<()> = Mutex::new(());
-        let _guard = TEST_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        struct ResetTheme;
-        impl Drop for ResetTheme {
-            fn drop(&mut self) {
-                sync_theme(None);
-            }
+        const CHILD: &str = "ARDIA_TEST_ICON_THEME_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let ran = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "app_icon_theme::tests::theme_override_activates_only_for_regular_default_icon_and_updates_preview",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let report = String::from_utf8_lossy(&ran.stdout).into_owned()
+                + &String::from_utf8_lossy(&ran.stderr);
+            assert!(
+                ran.status.success() && report.contains("1 passed"),
+                "{report}"
+            );
+            return;
         }
-        let _reset = ResetTheme;
 
         let green = ardia_theme::ProfileColor::Green.spec().swatch;
         let plum = ardia_theme::ProfileColor::Plum.spec().swatch;
