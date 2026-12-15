@@ -18,26 +18,56 @@ fn added_query(original: &str, landed: &str) -> bool {
             .is_some_and(|(path, query)| !query.is_empty() && same_page_key(path) == original)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OpeningLink {
+    #[default]
+    Current,
+    #[serde(skip)]
+    Pending(Millis),
+    QueryAdded,
+}
+
+impl OpeningLink {
+    pub(crate) fn is_transient(&self) -> bool {
+        *self != Self::QueryAdded
+    }
+}
+
 impl Tab {
     pub fn matches_open_link(&self, url: &str) -> bool {
         let key = same_page_key(url);
         let current = same_page_key(self.live.navigation.as_deref().unwrap_or(&self.url));
-        current == key || (self.query_added_on_open && added_query(key, current))
+        current == key
+            || (self.opening_link == OpeningLink::QueryAdded && added_query(key, current))
+    }
+
+    pub(crate) fn copy_link_from(&mut self, from: &Tab) {
+        self.url.clone_from(&from.url);
+        self.opening_link = from.opening_link;
+    }
+
+    pub(crate) fn has_same_link(&self, other: &Tab) -> bool {
+        self.url == other.url && self.opening_link == other.opening_link
+    }
+
+    pub(crate) fn start_link_navigation(&mut self, url: &str, now: Millis) {
+        if self.url.is_empty() {
+            self.url = url.to_owned();
+            self.opening_link = OpeningLink::Pending(now);
+        } else if same_page_key(&self.url) != same_page_key(url) {
+            self.opening_link = OpeningLink::Current;
+        }
     }
 
     pub(crate) fn note_link_navigation(&mut self, update: &PageUpdate, now: Millis) {
-        if self.query_added_on_open {
-            if let Some(next) = update.url.as_deref() {
-                self.query_added_on_open = same_page_key(&self.url) == same_page_key(next);
-            }
+        if self.opening_link == OpeningLink::Current {
             return;
         }
-        if self.live.opening_started_at.is_none() {
-            return;
-        }
-        if update.requested.is_some() || update.can_go_back == Some(true) {
-            self.live.opening_started_at = None;
-            self.query_added_on_open = false;
+        if matches!(self.opening_link, OpeningLink::Pending(_))
+            && (update.requested.is_some() || update.can_go_back == Some(true))
+        {
+            self.opening_link = OpeningLink::Current;
             return;
         }
         let Some(next) = update.url.as_deref().filter(|url| *url != self.url) else {
@@ -46,10 +76,15 @@ impl Tab {
         let old = same_page_key(&self.url);
         let next = same_page_key(next);
         if old != next {
-            self.query_added_on_open = self.live.opening_started_at.take().is_some_and(|start| {
-                (0..=OPENING_QUERY_WINDOW_MS).contains(&now.saturating_sub(start))
-                    && added_query(old, next)
-            });
+            self.opening_link = match self.opening_link {
+                OpeningLink::Pending(start)
+                    if (0..=OPENING_QUERY_WINDOW_MS).contains(&now.saturating_sub(start))
+                        && added_query(old, next) =>
+                {
+                    OpeningLink::QueryAdded
+                }
+                _ => OpeningLink::Current,
+            };
         }
     }
 }
@@ -145,6 +180,8 @@ mod tests {
                 .unwrap();
         };
         let matches = |i: usize, url: &str| store.snapshot().tabs[&ids[i]].matches_open_link(url);
+        let pending = serde_json::to_value(store.snapshot().tabs[&ids[0]].as_ref()).unwrap();
+        assert!(pending.get("openingLink").is_none());
         update(0, LANDED, 100, false);
         assert!(matches(0, OPEN));
         assert!(matches(0, LANDED));

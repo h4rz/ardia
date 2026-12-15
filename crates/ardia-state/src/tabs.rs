@@ -86,7 +86,6 @@ pub struct TabLive {
     pub navigation: Option<String>,
     pub discarded: bool,
     pub opened_by_page: bool,
-    pub opening_started_at: Option<Millis>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -184,11 +183,10 @@ pub struct Tab {
     pub chrome_opened: bool,
     #[serde(
         default,
-        skip_serializing_if = "json::is_false",
-        serialize_with = "json::serialize_true",
-        deserialize_with = "json::true_flag"
+        skip_serializing_if = "crate::duplicate_tabs::OpeningLink::is_transient",
+        deserialize_with = "json::lenient"
     )]
-    pub query_added_on_open: bool,
+    pub opening_link: crate::duplicate_tabs::OpeningLink,
     #[serde(default, deserialize_with = "json::millis")]
     pub created_at: Millis,
     #[serde(default, deserialize_with = "json::millis")]
@@ -298,7 +296,7 @@ impl Tab {
             pin_key,
             engine,
             chrome_opened,
-            query_added_on_open,
+            opening_link,
             created_at,
             last_active_at: _,
             restored_at,
@@ -329,7 +327,7 @@ impl Tab {
             && *pin_key == other.pin_key
             && *engine == other.engine
             && *chrome_opened == other.chrome_opened
-            && *query_added_on_open == other.query_added_on_open
+            && *opening_link == other.opening_link
             && *created_at == other.created_at
             && *restored_at == other.restored_at
             && *extra == other.extra
@@ -373,7 +371,7 @@ impl Tab {
             container_id: None,
             engine: None,
             chrome_opened: false,
-            query_added_on_open: false,
+            opening_link: Default::default(),
             created_at: now,
             last_active_at: now,
             restored_at: None,

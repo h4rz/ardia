@@ -3,7 +3,7 @@ use std::path::Path;
 
 use ardia_state::ProfileId;
 use ardia_state::persistence::session::LoadOptions;
-use ardia_state::settings::{RETIRED_SETTING_KEYS, Settings};
+use ardia_state::settings::{PeekModifier, RETIRED_SETTING_KEYS, Settings, SplitLinkModifier};
 use ardia_state::shortcuts::{Platform, Shortcut, default_sources};
 use serde_json::{Map, Value};
 
@@ -322,17 +322,13 @@ fn keep_link_keys_apart(out: &mut ConfigSettings, settings: &Settings) {
     let given = |key: &str| {
         out.values
             .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.clone())
+            .find_map(|(k, v)| (k == key).then_some(v == "alt"))
     };
     let (peek, split) = (given("peekModifier"), given("splitLinkModifier"));
-    if peek.is_none() && split.is_none() {
-        return;
-    }
-    let peek = peek.or_else(|| settings.get("peekModifier"));
-    let split = split.or_else(|| settings.get("splitLinkModifier"));
-    let alt = Some(Value::String("alt".into()));
-    if peek != alt || split != alt {
+    if (peek.is_none() && split.is_none())
+        || !peek.unwrap_or(settings.peek_modifier == PeekModifier::Alt)
+        || !split.unwrap_or(settings.split_link_modifier == SplitLinkModifier::Alt)
+    {
         return;
     }
     out.problems.push(format!(
@@ -340,10 +336,10 @@ fn keep_link_keys_apart(out: &mut ConfigSettings, settings: &Settings) {
     ));
     out.values
         .retain(|(k, _)| k != "peekModifier" && k != "splitLinkModifier");
-    out.values
-        .push(("peekModifier".into(), Value::String("alt".into())));
-    out.values
-        .push(("splitLinkModifier".into(), Value::String("altShift".into())));
+    out.values.extend([
+        ("peekModifier".into(), Value::String("alt".into())),
+        ("splitLinkModifier".into(), Value::String("altShift".into())),
+    ]);
 }
 
 pub fn changed(values: &[(String, Value)], settings: &Settings) -> Vec<(String, Value)> {

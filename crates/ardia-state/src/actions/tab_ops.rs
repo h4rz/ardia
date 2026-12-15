@@ -74,7 +74,7 @@ impl Tx<'_> {
                     .unwrap_or_default();
                 if !tab.url.is_empty() {
                     tab.page = TabPage::loaded_at(&tab.url);
-                    tab.live.opening_started_at = Some(self.now);
+                    tab.opening_link = crate::duplicate_tabs::OpeningLink::Pending(self.now);
                 }
             }
         }
@@ -666,11 +666,7 @@ impl Tx<'_> {
             != crate::engines::tab_engine(self.s, id.as_str());
         let now = self.now;
         if let Some(t) = self.tab_mut(id) {
-            t.live.opening_started_at = t.url.is_empty().then_some(now);
-            t.query_added_on_open &= same_page;
-            if t.url.is_empty() {
-                t.url = url.clone();
-            }
+            t.start_link_navigation(&url, now);
             let made_by = t.page.adopted_from().filter(|_| !switching);
             if t.page.kind != PageKind::Adopted {
                 t.page = TabPage::LOADED;
