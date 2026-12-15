@@ -228,7 +228,7 @@ pub(crate) fn group_title(label: SharedString, color: Hsla, size: f32, height: f
         )
 }
 
-fn title(c: &Chrome, group: &TabGroup, label: SharedString) -> AnyElement {
+fn title(c: &Chrome, group: &TabGroup, label: SharedString, collapsed: bool) -> AnyElement {
     let color = group_title_color(c.look.dark, c.look.high_contrast);
     let mark = shared_mark(c, group);
     group_title(label, color, c.points(13.), c.points(18.))
@@ -263,7 +263,7 @@ fn title(c: &Chrome, group: &TabGroup, label: SharedString) -> AnyElement {
         })
         .child(Chevron {
             group: group.id.clone(),
-            open: !group.collapsed,
+            open: !collapsed,
             color: color.alpha(0.5),
         })
         .into_any_element()
@@ -457,6 +457,7 @@ pub(crate) fn group_header(id: gpui::ElementId) -> gpui::Stateful<gpui::Div> {
 
 #[derive(Clone, Copy)]
 struct HeaderState {
+    collapsed: bool,
     height: f32,
     shows_extra: bool,
     holds_a_shown_tab: bool,
@@ -464,16 +465,16 @@ struct HeaderState {
 
 fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
     let HeaderState {
+        collapsed,
         height,
         shows_extra,
         holds_a_shown_tab,
     } = state;
     let label = SharedString::from(label_of(c, group));
     let p = *c.p;
-    let collapsed = group.collapsed;
     let renaming = matches!(&c.ui.rename, Some(RenameTarget::Group(id)) if *id == group.id);
-    let toggle = Msg::Store(Action::UpdateGroup {
-        group: group.id.clone(),
+    let toggle = |group| Action::UpdateGroup {
+        group,
         patch: if !collapsed || !shows_extra {
             GroupPatch {
                 collapsed: Some(!collapsed),
@@ -485,7 +486,21 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
                 ..GroupPatch::default()
             }
         },
-    });
+    };
+    let toggle = if collapsed
+        && c.state.settings.keep_loaded_tabs_in_collapsed_groups
+        && group.parent_id.is_some()
+    {
+        Msg::Stores(
+            std::iter::once(group.id.clone())
+                .chain(groups::ancestors(&c.state.groups, group.id.as_str()))
+                .filter(|id| c.state.groups.get(id).is_some_and(|g| g.collapsed))
+                .map(toggle)
+                .collect(),
+        )
+    } else {
+        Msg::Store(toggle(group.id.clone()))
+    };
     let emit = c.emit.clone();
     let id = group.id.clone();
     let into_now =
@@ -668,7 +683,7 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
             WiggleTitle {
                 host: Arc::clone(c.host),
                 group: group.id.to_string(),
-                child: title(c, group, label),
+                child: title(c, group, label, collapsed),
             }
             .into_any_element()
         })
@@ -1017,7 +1032,9 @@ fn group_block(
 ) -> AnyElement {
     let (fill, stroke, at_rest) = group_surface(group.color, (c.p.group_box, c.p.group_stroke));
     let window = c.window.id.as_str();
-    let kept = kept_children(c.state, window, group, children);
+    let container = ardia_state::shown_tabs::collapsed_container(c.state, group);
+    let collapsed = container.is_some();
+    let kept = kept_children(c.state, window, container.unwrap_or(group), children);
     let first_kept = children
         .iter()
         .zip(&kept)
@@ -1025,7 +1042,7 @@ fn group_block(
         .map(|(e, _)| e);
     let ancestors = groups::ancestors(&c.state.groups, group.id.as_str());
     let inherited = NESTED_BAND.with(std::cell::Cell::get);
-    let band = (!group.collapsed && children.len() > 1)
+    let band = (!collapsed && children.len() > 1)
         .then(|| {
             if !ancestors.is_empty() {
                 return inherited;
@@ -1066,20 +1083,23 @@ fn group_block(
         })
         .collect();
     let header_state = HeaderState {
+        collapsed,
         height: sidebar::GROUP_BORDER * 2.0
             + sidebar::row_height()
             + super::model::stack_metrics(
                 members
                     .iter()
-                    .filter(|member| !group.collapsed || member.kept)
+                    .filter(|member| !collapsed || member.kept)
                     .map(|member| member.height),
-                if group.collapsed {
+                if collapsed {
                     first_kept
                 } else {
                     children.first()
                 },
             ),
-        shows_extra: group.collapsed && shows_extra_tabs(c.state, window, group, children),
+        shows_extra: group.collapsed
+            && !c.state.settings.keep_loaded_tabs_in_collapsed_groups
+            && shows_extra_tabs(c.state, window, group, children),
         holds_a_shown_tab: first_kept.is_some(),
     };
     let profile = c
@@ -1112,7 +1132,7 @@ fn group_block(
         window_key: c.window.id.as_str().to_owned(),
         id: group.id.clone(),
         ancestors,
-        collapsed: group.collapsed,
+        collapsed,
         fill,
         stroke,
         at_rest,

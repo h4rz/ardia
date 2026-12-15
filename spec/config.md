@@ -80,6 +80,8 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
 - `dragWindowFromAnySite` (`false`) lets a drag on a blank part of the top 54 pt of any http or https page move the
   window on the Mac, whatever the page frame is. Off, that works only on borderless pages and plain layout elements.
   Links, buttons, text, images and anything the page drags or listens to for the mouse keep the press.
+- `keepLoadedTabsInCollapsedGroups` (`false`) keeps loaded tabs visible in collapsed sidebar groups, including
+  nested groups. Tabs disappear from the group when they go to sleep.
 - `slidingTabHighlight` (`false`) slides the selected tab's highlight to the tab you switch to, in the sidebar and in
   tabs across the top. Off, it appears there at once. Reduce Motion always turns it off.
 - `mouseGestures` (`false`) turns on Edge-style mouse gestures on the Mac: hold the right button over a page and draw

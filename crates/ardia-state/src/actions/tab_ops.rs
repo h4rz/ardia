@@ -1227,18 +1227,25 @@ impl Tx<'_> {
                     return;
                 };
                 let entries = self.group_entries(g, children_of, split_of_tab);
-                if !group.collapsed {
+                let Some(container) = crate::shown_tabs::collapsed_container(self.s, group) else {
                     for e in &entries {
                         self.numbered_row(e, active, eligible, children_of, split_of_tab, out);
                     }
                     return;
-                }
-                let mut held: Vec<TabId> = active.cloned().into_iter().collect();
-                held.extend(group.shown_tab_ids.clone().unwrap_or_default());
+                };
                 let kept: Vec<&NumberedEntry> = entries
                     .iter()
-                    .filter(|e| held.iter().any(|t| self.entry_holds(e, t)))
+                    .filter(|e| {
+                        crate::shown_tabs::kept_ids(container, active)
+                            .any(|t| self.entry_holds(e, t))
+                    })
                     .collect();
+                if self.s.settings.keep_loaded_tabs_in_collapsed_groups {
+                    for e in kept {
+                        self.numbered_row(e, active, eligible, children_of, split_of_tab, out);
+                    }
+                    return;
+                }
                 let on_screen: HashSet<TabId> =
                     kept.iter().flat_map(|e| self.entry_tabs(e)).collect();
                 let members: Vec<TabId> = group
@@ -1274,7 +1281,11 @@ impl Tx<'_> {
             .into_iter()
             .filter(|t| self.s.tabs.contains_key(t))
             .collect();
-        let owners = self.collapsed_owners(window);
+        let owners = if self.s.settings.keep_loaded_tabs_in_collapsed_groups {
+            HashMap::new()
+        } else {
+            self.collapsed_owners(window)
+        };
         let newest = |group: &GroupId| {
             self.s.groups.get(group).and_then(|g| {
                 g.tab_ids

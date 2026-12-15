@@ -504,9 +504,7 @@ pub fn kept_children(
     children
         .iter()
         .map(|child| {
-            active
-                .iter()
-                .chain(group.shown_tab_ids.iter().flatten())
+            ardia_state::shown_tabs::kept_ids(group, active.as_ref())
                 .any(|id| entry_holds(child, id))
         })
         .collect()
@@ -572,9 +570,8 @@ pub fn entry_height(state: &BrowserState, window: &str, entry: &Entry) -> f32 {
         Entry::Group {
             group, children, ..
         } => {
-            let kept = group
-                .collapsed
-                .then(|| kept_children(state, window, group, children));
+            let kept = ardia_state::shown_tabs::collapsed_container(state, group)
+                .map(|container| kept_children(state, window, container, children));
             let mut shown = children
                 .iter()
                 .enumerate()

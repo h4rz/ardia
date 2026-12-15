@@ -4,6 +4,32 @@ use crate::groups::{self, Groups, TabGroup};
 use crate::ids::{GroupId, TabId};
 use crate::state::BrowserState;
 
+pub fn collapsed_container<'a>(
+    state: &'a BrowserState,
+    group: &'a TabGroup,
+) -> Option<&'a TabGroup> {
+    if group.collapsed {
+        return Some(group);
+    }
+    if !state.settings.keep_loaded_tabs_in_collapsed_groups || group.parent_id.is_none() {
+        return None;
+    }
+    groups::ancestors(&state.groups, group.id.as_str())
+        .into_iter()
+        .filter_map(|id| state.group(id.as_str()))
+        .find(|ancestor| ancestor.collapsed)
+        .map(Arc::as_ref)
+}
+
+pub fn kept_ids<'a>(
+    group: &'a TabGroup,
+    active: Option<&'a TabId>,
+) -> impl Iterator<Item = &'a TabId> {
+    active
+        .into_iter()
+        .chain(group.shown_tab_ids.iter().flatten())
+}
+
 fn with_shown(group: &TabGroup, ids: Vec<TabId>) -> Arc<TabGroup> {
     let mut next = group.clone();
     next.shown_tab_ids = (!ids.is_empty()).then_some(ids);
@@ -113,6 +139,36 @@ fn newly_shown(next: &BrowserState, prev: &BrowserState) -> Vec<TabId> {
 
 pub fn settle_shown_tabs(next: &BrowserState, prev: &BrowserState) -> Option<Groups> {
     let windows_changed = !Arc::ptr_eq(&next.windows, &prev.windows);
+    let keep_loaded = next.settings.keep_loaded_tabs_in_collapsed_groups;
+    let was_enabled = prev.settings.keep_loaded_tabs_in_collapsed_groups;
+    if keep_loaded || was_enabled {
+        if keep_loaded == was_enabled
+            && !windows_changed
+            && Arc::ptr_eq(&next.groups, &prev.groups)
+            && Arc::ptr_eq(&next.tabs, &prev.tabs)
+        {
+            return None;
+        }
+        let mut groups = None;
+        for group in next.groups.values() {
+            if !group.collapsed && group.shown_tab_ids.is_none() {
+                continue;
+            }
+            let active = active_of(next, group);
+            let visible = group.tab_ids.iter().filter(|id| {
+                group.collapsed
+                    && (Some(*id) == active.as_ref()
+                        || (keep_loaded && next.tabs.get(*id).is_some_and(|t| t.page.has_page())))
+            });
+            if !visible.clone().eq(group.shown_tab_ids.iter().flatten()) {
+                groups.get_or_insert_with(|| (*next.groups).clone()).insert(
+                    group.id.clone(),
+                    with_shown(group, visible.cloned().collect()),
+                );
+            }
+        }
+        return groups;
+    }
     if Arc::ptr_eq(&next.groups, &prev.groups)
         && !next
             .groups
@@ -211,6 +267,90 @@ mod tests {
     use crate::ids::IdGen;
     use crate::persistence::session::{LoadOptions, SessionData};
     use crate::windows::WindowKind;
+
+    #[test]
+    fn collapsed_groups_follow_background_page_loads_and_sleep() {
+        let ids = IdGen::with_launch("loaded");
+        let mut state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0);
+        Arc::make_mut(&mut state.settings).keep_loaded_tabs_in_collapsed_groups = true;
+        let window = state
+            .apply(
+                Action::OpenWindow {
+                    kind: WindowKind::Main,
+                    profile: None,
+                    url: Some("https://active.example".into()),
+                    frame: None,
+                },
+                1,
+                &ids,
+            )
+            .unwrap()
+            .window
+            .unwrap();
+        let [loaded, sleeping] = ["https://a.example", "https://b.example"].map(|url| {
+            state
+                .apply(
+                    Action::NewTab {
+                        window: window.clone(),
+                        tab: NewTab {
+                            url: Some(url.into()),
+                            background: true,
+                            ..NewTab::default()
+                        },
+                    },
+                    2,
+                    &ids,
+                )
+                .unwrap()
+                .tab
+                .unwrap()
+        });
+        let group = state
+            .apply(
+                Action::CreateGroup {
+                    tabs: vec![loaded.clone(), sleeping.clone()],
+                    name: "G".into(),
+                },
+                3,
+                &ids,
+            )
+            .unwrap()
+            .group
+            .unwrap();
+        let sleep = |tab| Action::SleepTabs { tabs: vec![tab] };
+        state.apply(sleep(sleeping.clone()), 4, &ids).unwrap();
+        state
+            .apply(
+                Action::UpdateGroup {
+                    group: group.clone(),
+                    patch: GroupPatch {
+                        collapsed: Some(true),
+                        ..GroupPatch::default()
+                    },
+                },
+                5,
+                &ids,
+            )
+            .unwrap();
+        assert_eq!(
+            state.groups[&group].shown_tab_ids,
+            Some(vec![loaded.clone()])
+        );
+        state.apply(sleep(loaded), 6, &ids).unwrap();
+        assert_eq!(state.groups[&group].shown_tab_ids, None);
+        assert_eq!(state.groups[&group].tab_ids.len(), 2);
+        state
+            .apply(
+                Action::Navigate {
+                    tab: sleeping.clone(),
+                    input: "https://b.example".into(),
+                },
+                7,
+                &ids,
+            )
+            .unwrap();
+        assert_eq!(state.groups[&group].shown_tab_ids, Some(vec![sleeping]));
+    }
 
     #[test]
     fn collapsing_keeps_the_active_tab_shown_until_the_group_opens() {

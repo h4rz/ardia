@@ -1158,7 +1158,9 @@ fn peeks_shown_again(next: &BrowserState, prev: &BrowserState) -> u64 {
 }
 
 fn shown_change_counts(next: &BrowserState, prev: &BrowserState) -> Vec<(&'static str, u64)> {
-    let kept = if Arc::ptr_eq(&next.groups, &prev.groups) {
+    let kept = if next.settings.keep_loaded_tabs_in_collapsed_groups
+        || Arc::ptr_eq(&next.groups, &prev.groups)
+    {
         0
     } else {
         crate::shown_tabs::kept_tabs_added(&next.groups, &prev.groups)
