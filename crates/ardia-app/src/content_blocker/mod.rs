@@ -209,6 +209,26 @@ pub fn parse_state(read: &Value, version: String) -> Option<ContentBlockerView> 
     })
 }
 
+fn apply_toggle(view: &mut ContentBlockerView, command: &ContentBlockerCommand) -> bool {
+    match command {
+        ContentBlockerCommand::SetEnabled(on) => {
+            let changed = view.enabled != *on || view.stats.enabled != *on;
+            view.enabled = *on;
+            view.stats.enabled = *on;
+            changed
+        }
+        ContentBlockerCommand::SetListEnabled { id, enabled } => {
+            let Some(list) = view.lists.iter_mut().find(|list| list.id == *id) else {
+                return false;
+            };
+            let changed = list.enabled != *enabled;
+            list.enabled = *enabled;
+            changed
+        }
+        _ => false,
+    }
+}
+
 pub fn webkit_settings(view: &ContentBlockerView) -> Value {
     let lists: Vec<&str> = view
         .lists
@@ -1103,6 +1123,16 @@ impl AppCoordinator {
             let _ = answer.send(Err("unavailable".into()));
             return reply;
         };
+        let view_changed = self
+            .bridge
+            .lock()
+            .blocker
+            .view
+            .as_mut()
+            .is_some_and(|view| apply_toggle(view, &command));
+        if view_changed {
+            self.signal.emit(HostTopics::SITE);
+        }
         let submitted = Arc::new(AtomicBool::new(false));
         let call = self.blocker_call_with_submission(
             default,
@@ -1119,7 +1149,7 @@ impl AppCoordinator {
             note_blocker_write(adds_list, removes_list, &result);
             let submitted = submitted.load(Ordering::Acquire);
             if let Some(me) = me.upgrade()
-                && (submitted || crate::request_ticket::live())
+                && (view_changed || submitted || crate::request_ticket::live())
             {
                 crate::request_ticket::under(None, || me.blocker_changed(submitted));
             }
@@ -2108,7 +2138,7 @@ mod tests {
 
     #[test]
     fn state_reads_map_like_the_old_driver() {
-        let view = parse_state(
+        let mut view = parse_state(
             &json!({
                 "lists": [
                     {"id": "easylist", "title": "EasyList", "group": "ads", "enabled": true, "defaultOn": true, "filters": 12, "failed": false},
@@ -2128,6 +2158,15 @@ mod tests {
         assert_eq!(view.allowed_hosts, vec!["example.com".to_owned()]);
         assert_eq!(view.stats.network_filters, 900);
         assert!(view.allows("www.example.com"));
+        let toggle = |enabled| ContentBlockerCommand::SetListEnabled {
+            id: "fanboy-cookiemonster".into(),
+            enabled,
+        };
+        assert!(apply_toggle(&mut view, &toggle(true)));
+        assert!(view.lists[0].enabled && view.lists[1].enabled);
+        assert!(!apply_toggle(&mut view, &toggle(true)));
+        assert!(apply_toggle(&mut view, &toggle(false)));
+        assert!(view.lists[0].enabled && !view.lists[1].enabled);
         assert!(parse_state(&json!({}), String::new()).is_none());
         let off = unavailable("v".into(), "not loaded".into());
         assert!(!off.stats.ready && off.stats.error.as_deref() == Some("not loaded"));
