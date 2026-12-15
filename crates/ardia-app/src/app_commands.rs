@@ -590,7 +590,7 @@ impl AppCoordinator {
             return Ok(CommandOutcome::Ran);
         };
         ardia_telemetry::counts::count("page_links_emailed");
-        open_external(&link, self.config().background);
+        open_external(self, &link);
         Ok(CommandOutcome::Ran)
     }
 
@@ -789,25 +789,25 @@ impl AppCoordinator {
 }
 
 #[cfg(target_os = "macos")]
-fn open_external(url: &str, background: bool) {
-    use objc2::msg_send;
-    use objc2::runtime::AnyObject;
-    use objc2_foundation::{NSString, NSURL};
-    if background {
+fn open_external(app: &AppCoordinator, url: &str) {
+    if app.config().background {
         log::info!("an external link wasn't opened in background mode");
         return;
     }
-    let Some(target) = NSURL::URLWithString(&NSString::from_str(url)) else {
-        return;
-    };
-    unsafe {
-        let workspace: *mut AnyObject = msg_send![objc2::class!(NSWorkspace), sharedWorkspace];
-        let _: bool = msg_send![workspace, openURL: &*target];
-    }
+    let opening = ardia_engine::macos::platform::open_external_url(url);
+    app.spawn_under(crate::counted::token(), async move {
+        match opening.await {
+            Ok(true) => {}
+            Ok(false) => log::warn!("an external link didn't open"),
+            Err(problem) => log::warn!("an external link didn't open: {problem}"),
+        }
+    });
 }
 
 #[cfg(not(target_os = "macos"))]
-use crate::native_ui::shell::open_link as open_external;
+fn open_external(app: &AppCoordinator, url: &str) {
+    crate::native_ui::shell::open_link(url, app.config().background);
+}
 
 pub fn arrange_in_front(cx: &mut gpui::App) {
     #[cfg(target_os = "macos")]
