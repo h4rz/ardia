@@ -589,11 +589,12 @@ impl ShortcutMap {
         overrides: &IndexMap<String, Vec<String>>,
         layer: &ShiftLayer,
     ) -> Self {
-        let rebindable = |id: &str| sources.iter().any(|s| s.id == id && !s.fixed);
-        let taken: Vec<Shortcut> = overrides
+        let taken: Vec<Shortcut> = sources
             .iter()
-            .filter(|(id, stored)| rebindable(id) && stored.first().is_some_and(|k| !k.is_empty()))
-            .filter_map(|(_, stored)| Shortcut::from_stored(stored))
+            .filter(|s| !s.fixed)
+            .filter_map(|s| stored_for(overrides, &s.id))
+            .filter(|stored| stored.first().is_some_and(|k| !k.is_empty()))
+            .filter_map(|stored| Shortcut::from_stored(stored))
             .collect();
         let taken_press = |key: &Shortcut| taken.iter().any(|held| layer.same_press(*held, *key));
         let mut map = ShortcutMap {
@@ -601,15 +602,16 @@ impl ShortcutMap {
             ..ShortcutMap::default()
         };
         for source in sources {
-            let keys: Vec<Shortcut> = match overrides.get(&source.id).filter(|_| !source.fixed) {
-                Some(stored) => Shortcut::from_stored(stored).into_iter().collect(),
-                None => source
-                    .keys
-                    .iter()
-                    .filter(|k| source.fixed || !taken_press(k))
-                    .copied()
-                    .collect(),
-            };
+            let keys: Vec<Shortcut> =
+                match stored_for(overrides, &source.id).filter(|_| !source.fixed) {
+                    Some(stored) => Shortcut::from_stored(stored).into_iter().collect(),
+                    None => source
+                        .keys
+                        .iter()
+                        .filter(|k| source.fixed || !taken_press(k))
+                        .copied()
+                        .collect(),
+                };
             let mut unique: Vec<Shortcut> = Vec::with_capacity(keys.len());
             for key in keys {
                 if !unique.contains(&key) {
@@ -679,11 +681,35 @@ impl ShortcutMap {
     }
 }
 
+const MOVED_IDS: [(&str, &str); 1] = [("moveTabToWindow", "moveTabToWindow:new")];
+
+fn moved_from(id: &str) -> Option<&'static str> {
+    MOVED_IDS
+        .iter()
+        .find(|(_, to)| *to == id)
+        .map(|(from, _)| *from)
+}
+
+fn stored_for<'a>(
+    overrides: &'a IndexMap<String, Vec<String>>,
+    id: &str,
+) -> Option<&'a Vec<String>> {
+    if MOVED_IDS.iter().any(|(from, _)| *from == id) {
+        return None;
+    }
+    overrides
+        .get(id)
+        .or_else(|| moved_from(id).and_then(|from| overrides.get(from)))
+}
+
 pub fn set_override(
     overrides: &mut IndexMap<String, Vec<String>>,
     id: &str,
     shortcut: Option<&Shortcut>,
 ) {
+    if let Some(from) = moved_from(id) {
+        overrides.shift_remove(from);
+    }
     overrides.insert(
         id.to_owned(),
         shortcut.map_or_else(|| vec![String::new()], Shortcut::to_stored),
@@ -691,6 +717,9 @@ pub fn set_override(
 }
 
 pub fn reset_override(overrides: &mut IndexMap<String, Vec<String>>, id: &str) {
+    if let Some(from) = moved_from(id) {
+        overrides.shift_remove(from);
+    }
     overrides.shift_remove(id);
 }
 
@@ -904,6 +933,20 @@ mod tests {
             ShortcutMap::resolve(&sources, &overrides).primary("reopenClosedTab"),
             Some(&glyph("⇧⌘T"))
         );
+    }
+
+    #[test]
+    fn a_key_saved_on_move_tab_to_window_moves_to_its_new_window_row() {
+        let sources = default_sources(Platform::Mac, &[]);
+        let mut overrides = IndexMap::new();
+        overrides.insert("moveTabToWindow".to_owned(), glyph("⌃⌘N").to_stored());
+        let map = ShortcutMap::resolve(&sources, &overrides);
+        assert_eq!(map.command_for(&glyph("⌃⌘N")), Some("moveTabToWindow:new"));
+        assert!(map.bindings("moveTabToWindow").is_empty());
+        set_override(&mut overrides, "moveTabToWindow:new", None);
+        assert!(!overrides.contains_key("moveTabToWindow"));
+        let cleared = ShortcutMap::resolve(&sources, &overrides);
+        assert_eq!(cleared.command_for(&glyph("⌃⌘N")), None);
     }
 
     #[test]

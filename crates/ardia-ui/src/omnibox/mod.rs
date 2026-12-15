@@ -367,11 +367,7 @@ fn spec_symbol(command: Command, arg: Option<&str>) -> Option<String> {
 fn needs_a_window(command: Command) -> bool {
     matches!(
         command,
-        Command::CloseDuplicateTabs
-            | Command::MoveTabToWindow
-            | Command::SortTabs
-            | Command::ToggleMute
-            | Command::TidyPins
+        Command::CloseDuplicateTabs | Command::SortTabs | Command::ToggleMute | Command::TidyPins
     )
 }
 
