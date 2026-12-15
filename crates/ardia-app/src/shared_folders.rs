@@ -3308,7 +3308,9 @@ mod guard_tests {
     #[test]
     fn closing_the_only_subfolder_asks_before_removing_the_shared_group() {
         let (mac, _) = mac("guard-nested", false);
-        mac.pump_until(|mac| mac.bound());
+        mac.pump_until(|mac| {
+            mac.bound() && mac.app.store.snapshot().groups[&mac.group].tab_ids == mac.members
+        });
         let child = mac
             .app
             .dispatch_action(Action::CreateGroup {
