@@ -15,8 +15,8 @@ use gpui::{
 
 use super::fit::{self, ItemHit, Spot, ZoneItem};
 use super::{
-    BarCtx, BarDrag, FOLDER_MANY, MenuListCache, Panel, chip_icon, measure, open_bookmark_url,
-    open_mode_for, panel_key,
+    BarCtx, BarDrag, FOLDER_MANY, MenuListCache, Panel, chip_icon, measure, open_mode_for,
+    panel_key,
 };
 use crate::pages::bookmarks::edits;
 use crate::pages::bookmarks::open::OpenAll;
@@ -324,6 +324,7 @@ fn menu_row(
     let middle = ctx.clone();
     let menu = ctx.clone();
     let (hover_id, click_id, menu_id) = (id.clone(), id.clone(), id.clone());
+    let middle_id = id.clone();
     let (click_url, middle_url) = (url.clone(), url.clone());
     let selector = format!("bookmark-folder-row:{title}");
     let tip = url;
@@ -406,16 +407,11 @@ fn menu_row(
                     cx.notify();
                 });
             }
-            open_bookmark_url(&click.host, &click.window, url, mode);
+            click.open(&click_id, url, mode);
         })
         .on_mouse_down(MouseButton::Middle, move |event, _, _| {
             if let Some(url) = middle_url.as_deref() {
-                open_bookmark_url(
-                    &middle.host,
-                    &middle.window,
-                    url,
-                    open_mode_for(event.modifiers, true),
-                );
+                middle.open(&middle_id, url, open_mode_for(event.modifiers, true));
             }
         })
         .on_mouse_down(MouseButton::Right, move |_, _, cx| {
@@ -792,16 +788,11 @@ pub fn render_panels(
                 let opener = ctx.clone();
                 let folder = panel.parent.clone();
                 items.push(action_row(ctx, id, glyph, title, false, move |cx| {
-                    let urls: Vec<String> = opener
+                    let links = opener
                         .tree()
-                        .map(|tree| {
-                            edits::folder_links(&tree, folder.as_str())
-                                .into_iter()
-                                .map(|(url, _)| url)
-                                .collect()
-                        })
+                        .map(|tree| edits::folder_links(&tree, folder.as_str()))
                         .unwrap_or_default();
-                    opener.open_links(urls, mode, FOLDER_MANY, cx)
+                    opener.open_links(links, mode, FOLDER_MANY, cx)
                 }));
             }
             let grouper = ctx.clone();

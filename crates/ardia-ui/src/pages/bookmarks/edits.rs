@@ -20,7 +20,13 @@ pub fn ancestor_titles(tree: &BookmarkTree, id: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn folder_links(tree: &BookmarkTree, folder: &str) -> Vec<(String, String)> {
+pub struct Link {
+    pub id: BookmarkId,
+    pub url: String,
+    pub title: String,
+}
+
+pub fn folder_links(tree: &BookmarkTree, folder: &str) -> Vec<Link> {
     let mut out = Vec::new();
     let mut stack: Vec<(BookmarkId, usize)> = tree
         .children(folder)
@@ -30,7 +36,11 @@ pub fn folder_links(tree: &BookmarkTree, folder: &str) -> Vec<(String, String)> 
         .collect();
     while let Some((id, depth)) = stack.pop() {
         match tree.get(id.as_str()) {
-            Some(BookmarkNode::Url { url, title, .. }) => out.push((url.clone(), title.clone())),
+            Some(BookmarkNode::Url { url, title, .. }) => out.push(Link {
+                id,
+                url: url.clone(),
+                title: title.clone(),
+            }),
             Some(BookmarkNode::Folder { children, .. }) if depth < MAX_BOOKMARK_DEPTH => {
                 stack.extend(children.iter().rev().map(|c| (c.clone(), depth + 1)));
             }
@@ -55,10 +65,14 @@ pub fn folder_has_links(tree: &BookmarkTree, folder: &str) -> bool {
     false
 }
 
-pub fn links_of(tree: &BookmarkTree, ids: &[BookmarkId]) -> Vec<(String, String)> {
+pub fn links_of(tree: &BookmarkTree, ids: &[BookmarkId]) -> Vec<Link> {
     ids.iter()
         .flat_map(|id| match tree.get(id.as_str()) {
-            Some(BookmarkNode::Url { url, title, .. }) => vec![(url.clone(), title.clone())],
+            Some(BookmarkNode::Url { url, title, .. }) => vec![Link {
+                id: id.clone(),
+                url: url.clone(),
+                title: title.clone(),
+            }],
             Some(BookmarkNode::Folder { .. }) => folder_links(tree, id.as_str()),
             None => Vec::new(),
         })
@@ -392,7 +406,7 @@ mod tests {
         let state = store.snapshot();
         let tree = state.bookmarks_of(&profile).unwrap();
         let links = links_of(tree, &[made[1].clone(), folder]);
-        let urls: Vec<&str> = links.iter().map(|(u, _)| u.as_str()).collect();
+        let urls: Vec<&str> = links.iter().map(|link| link.url.as_str()).collect();
         assert_eq!(urls, ["https://b.example/", "https://x.example/"]);
         assert_eq!(folder_links(tree, bar.as_str()).len(), 5);
         assert!(folder_has_links(tree, bar.as_str()));

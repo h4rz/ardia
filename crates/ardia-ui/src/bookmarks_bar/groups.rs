@@ -28,7 +28,7 @@ fn page_key(url: &str) -> String {
 pub fn makes_group(tree: &BookmarkTree, folder: &BookmarkId) -> bool {
     edits::folder_links(tree, folder.as_str())
         .iter()
-        .any(|(url, _)| opens(url))
+        .any(|link| opens(&link.url))
 }
 
 pub fn restorable_arc_holder(tree: &BookmarkTree, folder: &BookmarkId) -> bool {

@@ -2,10 +2,14 @@ use crate::omnibox::is_bookmarklet;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use ardia_state::bookmarks::BookmarkContainer;
 use ardia_state::splits::SplitSide;
 use ardia_state::windows::WindowKind;
-use ardia_state::{Action, NewTab, ProfileId, TabId, WindowId};
+use ardia_state::{
+    Action, BookmarkId, BrowserState, ContainerId, NewTab, ProfileId, TabId, WindowId,
+};
 
+use super::edits::Link;
 use crate::host::UiHost;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,17 +29,22 @@ pub enum OpenAll {
     Incognito,
 }
 
-fn window_facts(
-    host: &Arc<dyn UiHost>,
-    window: &WindowId,
-) -> (bool, Option<ProfileId>, Option<TabId>) {
-    let state = host.store().snapshot();
+fn window_facts(state: &BrowserState, window: &WindowId) -> (bool, Option<ProfileId>) {
     let shown = state.window(window.as_str());
     let private =
         shown.is_some_and(|w| w.kind == WindowKind::Incognito || w.profile_id.is_incognito());
-    let profile = shown.map(|w| w.profile_id.clone());
-    let active = state.active_tab(window.as_str()).map(|t| t.id.clone());
-    (private, profile, active)
+    (private, shown.map(|w| w.profile_id.clone()))
+}
+
+fn container_for(state: &BrowserState, window: &WindowId, id: &BookmarkId) -> Option<ContainerId> {
+    let shown = state.window(window.as_str())?;
+    if shown.kind == WindowKind::Incognito || shown.profile_id.is_incognito() {
+        return None;
+    }
+    match state.bookmark_container(&shown.profile_id, id) {
+        BookmarkContainer::In(id) => Some(id),
+        BookmarkContainer::Default | BookmarkContainer::Missing(_) => None,
+    }
 }
 
 fn newest_window(host: &Arc<dyn UiHost>, before: &HashSet<WindowId>) -> Option<WindowId> {
@@ -75,11 +84,22 @@ fn open_window(
 }
 
 pub fn open_url(host: &Arc<dyn UiHost>, window: &WindowId, url: &str, mode: OpenMode) {
+    open_url_for(host, window, url, mode, None);
+}
+
+pub(crate) fn open_url_for(
+    host: &Arc<dyn UiHost>,
+    window: &WindowId,
+    url: &str,
+    mode: OpenMode,
+    bookmark: Option<&BookmarkId>,
+) {
     if is_bookmarklet(url) {
         log::debug!("bookmarklets run from the bookmarks bar");
         return;
     }
-    let (private, profile, active) = window_facts(host, window);
+    let state = host.store().snapshot();
+    let (private, profile) = window_facts(&state, window);
     let original = profile.as_ref().map(|p| {
         if p.is_incognito() {
             p.incognito_original()
@@ -103,23 +123,32 @@ pub fn open_url(host: &Arc<dyn UiHost>, window: &WindowId, url: &str, mode: Open
             side: SplitSide::Right,
             url: Some(url.to_owned()),
         }),
-        OpenMode::Current if active.is_some() => {
-            if let Some(active) = active {
+        OpenMode::Current | OpenMode::Foreground | OpenMode::Background => {
+            let active = state.active_tab(window.as_str());
+            let container = bookmark.and_then(|id| container_for(&state, window, id));
+            if mode == OpenMode::Current
+                && let Some(tab) = active
+                && (container.is_none() || container == tab.container_id)
+            {
                 host.send(crate::HostCommand::Navigate(
                     window.clone(),
-                    active,
+                    tab.id.clone(),
                     url.to_owned(),
                 ));
+                return;
             }
-        }
-        OpenMode::Current | OpenMode::Foreground | OpenMode::Background => {
             let background = mode == OpenMode::Background;
+            let opener = active.filter(|tab| {
+                background
+                    && (bookmark.is_none() || container.is_some() || tab.container_id.is_none())
+            });
             host.dispatch(Action::NewTab {
                 window: window.clone(),
                 tab: NewTab {
                     url: Some(url.to_owned()),
                     background,
-                    opener: if background { active } else { None },
+                    container,
+                    opener: opener.map(|tab| tab.id.clone()),
                     ..NewTab::default()
                 },
             });
@@ -130,11 +159,12 @@ pub fn open_url(host: &Arc<dyn UiHost>, window: &WindowId, url: &str, mode: Open
 fn tab_after(
     host: &Arc<dyn UiHost>,
     window: &WindowId,
-    url: &str,
+    link: &Link,
+    background: bool,
     after: Option<&TabId>,
 ) -> Option<TabId> {
     let state = host.store().snapshot();
-    let ids = state.window(window.as_str())?.tab_ids.clone();
+    let ids = &state.window(window.as_str())?.tab_ids;
     let index = after
         .and_then(|after| ids.iter().position(|id| id == after))
         .map(|at| at + 1);
@@ -142,8 +172,9 @@ fn tab_after(
     host.dispatch(Action::NewTab {
         window: window.clone(),
         tab: NewTab {
-            url: Some(url.to_owned()),
-            background: true,
+            url: Some(link.url.clone()),
+            container: container_for(&state, window, &link.id),
+            background,
             index,
             ..NewTab::default()
         },
@@ -157,46 +188,30 @@ fn tab_after(
         .cloned()
 }
 
-fn open_in_order(
-    host: &Arc<dyn UiHost>,
-    window: &WindowId,
-    links: &[String],
-    mut after: Option<TabId>,
-) -> Vec<TabId> {
-    let mut made = Vec::new();
-    for url in links {
-        if let Some(tab) = tab_after(host, window, url, after.as_ref()) {
-            made.push(tab.clone());
-            after = Some(tab);
-        }
-    }
-    made
-}
-
 pub fn open_links(
     host: &Arc<dyn UiHost>,
     window: &WindowId,
-    links: &[String],
+    links: &[Link],
     mode: OpenAll,
 ) -> Vec<TabId> {
-    let links: Vec<String> = links
-        .iter()
-        .filter(|url| !is_bookmarklet(url))
-        .cloned()
-        .collect();
-    let Some((first, rest)) = links.split_first() else {
+    let mut links = links.iter().filter(|link| !is_bookmarklet(&link.url));
+    let Some(first) = links.next() else {
         return Vec::new();
     };
-    let (private, profile, _) = window_facts(host, window);
-    let exists = host.store().snapshot().window(window.as_str()).is_some();
-    if mode != OpenAll::Tabs || !exists {
+    let (private, profile) = window_facts(&host.store().snapshot(), window);
+    let (target, mut after) = if mode != OpenAll::Tabs || profile.is_none() {
         let incognito = mode == OpenAll::Incognito || private;
         let kind = if incognito {
             WindowKind::Incognito
         } else {
             WindowKind::Main
         };
-        let created = open_window(host, kind, if incognito { None } else { profile }, first);
+        let created = open_window(
+            host,
+            kind,
+            if incognito { None } else { profile },
+            &first.url,
+        );
         let Some(created) = created else {
             return Vec::new();
         };
@@ -205,30 +220,17 @@ pub fn open_links(
             .snapshot()
             .active_tab(created.as_str())
             .map(|t| t.id.clone());
-        let mut made: Vec<TabId> = active.iter().cloned().collect();
-        made.extend(open_in_order(host, &created, rest, active));
-        return made;
+        (created, active)
+    } else {
+        (window.clone(), tab_after(host, window, first, false, None))
+    };
+    let mut made: Vec<TabId> = after.iter().cloned().collect();
+    for link in links {
+        if let Some(tab) = tab_after(host, &target, link, true, after.as_ref()) {
+            made.push(tab.clone());
+            after = Some(tab);
+        }
     }
-    let before: HashSet<TabId> = host
-        .store()
-        .snapshot()
-        .window(window.as_str())
-        .map(|w| w.tab_ids.iter().cloned().collect())
-        .unwrap_or_default();
-    host.dispatch(Action::NewTab {
-        window: window.clone(),
-        tab: NewTab {
-            url: Some(first.clone()),
-            ..NewTab::default()
-        },
-    });
-    let opened = host
-        .store()
-        .snapshot()
-        .window(window.as_str())
-        .and_then(|w| w.tab_ids.iter().find(|id| !before.contains(*id)).cloned());
-    let mut made: Vec<TabId> = opened.iter().cloned().collect();
-    made.extend(open_in_order(host, window, rest, opened));
     made
 }
 

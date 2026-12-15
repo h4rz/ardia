@@ -4,11 +4,46 @@ use serde_json::{Map, Value};
 
 use super::Tx;
 use super::changes::Topics;
+use crate::bookmarks::{BOOKMARK_CONTAINERS, BookmarkContainer, MAX_BOOKMARK_DEPTH};
 use crate::groups::{FOLDER_LOOKS, FolderLook, GroupColor};
-use crate::ids::BookmarkId;
+use crate::ids::{BookmarkId, ContainerId, ProfileId};
 use crate::state::BrowserState;
 
 impl BrowserState {
+    pub fn bookmark_container(
+        &self,
+        profile: &ProfileId,
+        bookmark: &BookmarkId,
+    ) -> BookmarkContainer {
+        let Some(Value::Object(rows)) = self.persisted.extra.get(BOOKMARK_CONTAINERS) else {
+            return BookmarkContainer::Default;
+        };
+        let Some(tree) = self.bookmarks_of(profile) else {
+            return BookmarkContainer::Default;
+        };
+        let mut node = tree.get(bookmark.as_str());
+        for _ in 0..=MAX_BOOKMARK_DEPTH {
+            let Some(current) = node else { break };
+            if let Some(row) = rows.get(current.id().as_str())
+                && row.get("engine").and_then(Value::as_str) == Some(tree.engine_profile.as_str())
+                && let Some(id) = row.get("container").and_then(Value::as_str)
+            {
+                let id = ContainerId::new(id);
+                return if self
+                    .profiles
+                    .get(profile)
+                    .is_some_and(|p| p.container(&id).is_some())
+                {
+                    BookmarkContainer::In(id)
+                } else {
+                    BookmarkContainer::Missing(id)
+                };
+            }
+            node = current.parent().and_then(|id| tree.get(id.as_str()));
+        }
+        BookmarkContainer::Default
+    }
+
     fn folder_look_rows(&self) -> Option<&Map<String, Value>> {
         self.persisted.extra.get(FOLDER_LOOKS)?.as_object()
     }
@@ -53,6 +88,42 @@ impl BrowserState {
 }
 
 impl Tx<'_> {
+    fn bookmark_table(&mut self, key: &str) -> Option<&mut Map<String, Value>> {
+        let extra = &mut Arc::make_mut(&mut self.s.persisted).extra;
+        let table = extra
+            .entry(key.to_owned())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !table.is_object() {
+            *table = Value::Object(Map::new());
+        }
+        table.as_object_mut()
+    }
+
+    pub(super) fn set_bookmark_container(
+        &mut self,
+        bookmark: &BookmarkId,
+        container: Option<ContainerId>,
+    ) {
+        if let Some(container) = container {
+            let Some(engine) = self.s.engine_holding(bookmark) else {
+                return;
+            };
+            let row = serde_json::json!({"container": container, "engine": engine});
+            if let Some(table) = self.bookmark_table(BOOKMARK_CONTAINERS) {
+                table.insert(bookmark.to_string(), row);
+            }
+        } else {
+            let extra = &mut Arc::make_mut(&mut self.s.persisted).extra;
+            let Some(Value::Object(table)) = extra.get_mut(BOOKMARK_CONTAINERS) else {
+                return;
+            };
+            if table.remove(bookmark.as_str()).is_none() {
+                return;
+            }
+        }
+        self.out.changes.note(Topics::BOOKKEEPING, false);
+    }
+
     pub(super) fn remember_folder_looks(&mut self, looks: Vec<(BookmarkId, FolderLook)>) {
         let looks: Vec<_> = looks
             .into_iter()
@@ -64,14 +135,7 @@ impl Tx<'_> {
         if looks.is_empty() {
             return;
         }
-        let extra = &mut Arc::make_mut(&mut self.s.persisted).extra;
-        let table = extra
-            .entry(FOLDER_LOOKS.to_owned())
-            .or_insert_with(|| Value::Object(Map::new()));
-        if !table.is_object() {
-            *table = Value::Object(Map::new());
-        }
-        let Some(table) = table.as_object_mut() else {
+        let Some(table) = self.bookmark_table(FOLDER_LOOKS) else {
             return;
         };
         for (folder, look, engine) in looks {

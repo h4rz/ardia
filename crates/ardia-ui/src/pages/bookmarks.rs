@@ -417,8 +417,8 @@ impl PageCtx {
         edits::move_many(self.host.store(), &self.profile, &moving, &parent, index);
     }
 
-    pub fn open(&self, url: &str, mode: OpenMode) {
-        crate::bookmarks_bar::open_bookmark_url(&self.host, &self.window, url, mode);
+    pub fn open(&self, id: &BookmarkId, url: &str, mode: OpenMode) {
+        crate::bookmarks_bar::open_bookmark_url(&self.host, &self.window, id, url, mode);
     }
 
     pub fn bar(&self, cx: &mut App) -> Option<BarCtx> {
@@ -432,7 +432,13 @@ impl PageCtx {
         )
     }
 
-    pub fn open_links(&self, links: Vec<String>, mode: OpenAll, many: &'static str, cx: &mut App) {
+    pub fn open_links(
+        &self,
+        links: Vec<edits::Link>,
+        mode: OpenAll,
+        many: &'static str,
+        cx: &mut App,
+    ) {
         crate::bookmarks_bar::open_links_checked(
             Arc::clone(&self.host),
             self.window.clone(),
@@ -479,7 +485,7 @@ impl PageCtx {
         } else {
             model::LINKS_MANY
         };
-        if crate::bookmarks_bar::run_link_choice(&self.host, &self.window, choice, &links, many, cx)
+        if crate::bookmarks_bar::run_link_choice(&self.host, &self.window, choice, links, many, cx)
         {
             return;
         }
@@ -1231,14 +1237,9 @@ fn list_card(
         PushButton::new("bookmarks-open-all", "Open All", &p)
             .disabled(empty)
             .on_click(move |_, window, cx| {
-                let links: Vec<String> = opener
+                let links = opener
                     .tree()
-                    .map(|tree| {
-                        edits::folder_links(&tree, folder.as_str())
-                            .into_iter()
-                            .map(|(url, _)| url)
-                            .collect()
-                    })
+                    .map(|tree| edits::folder_links(&tree, folder.as_str()))
                     .unwrap_or_default();
                 let _ = window;
                 opener.open_links(links, OpenAll::Tabs, model::FOLDER_MANY, cx);
@@ -1450,6 +1451,7 @@ fn bookmark_row(
     let mover = ctx.clone();
     let probe = CoverProbe::default();
     let (id, folder, url, selected) = (row.id.clone(), row.folder, row.url.clone(), row.selected);
+    let middle_id = id.clone();
     let (middle_url, more_id, right_id) = (row.url.clone(), row.id.clone(), row.id.clone());
     let (click_list, right_list, more_list) =
         (Rc::clone(listed), Rc::clone(listed), Rc::clone(listed));
@@ -1489,7 +1491,7 @@ fn bookmark_row(
                 if folder {
                     click.open_folder(id.clone(), cx);
                 } else if let Some(url) = url.as_deref() {
-                    click.open(url, OpenMode::Current);
+                    click.open(&id, url, OpenMode::Current);
                 }
                 return;
             }
@@ -1505,7 +1507,7 @@ fn bookmark_row(
         })
         .on_mouse_down(MouseButton::Middle, move |_, _, _| {
             if let Some(url) = middle_url.as_deref() {
-                middle.open(url, OpenMode::Background);
+                middle.open(&middle_id, url, OpenMode::Background);
             }
         })
         .on_mouse_down(MouseButton::Right, move |event, window, cx| {

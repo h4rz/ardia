@@ -1,4 +1,4 @@
-use crate::ids::{BookmarkId, IdGen};
+use crate::ids::{BookmarkId, ContainerId, IdGen};
 use crate::json;
 use crate::model::Millis;
 use crate::omnibox::suggest::PageRow;
@@ -6,6 +6,15 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 mod batch;
+
+pub const BOOKMARK_CONTAINERS: &str = "bookmarkContainers";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BookmarkContainer {
+    Default,
+    In(ContainerId),
+    Missing(ContainerId),
+}
 
 pub const BAR_ROOT: &str = "bar";
 pub const OTHER_ROOT: &str = "other";

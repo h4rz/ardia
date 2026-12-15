@@ -466,6 +466,10 @@ pub enum Action {
     SetSyncMark {
         mark: String,
     },
+    SetBookmarkContainer {
+        bookmark: BookmarkId,
+        container: Option<ContainerId>,
+    },
     RememberFolderLooks {
         looks: Vec<(BookmarkId, FolderLook)>,
     },

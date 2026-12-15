@@ -451,6 +451,44 @@ mod tests {
     }
 
     #[test]
+    fn a_bookmarks_own_container_wins_even_when_deleted() {
+        use crate::bookmarks::BookmarkContainer::{Default, In, Missing};
+        use crate::persistence::session::{LoadOptions, SessionData};
+
+        let state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0);
+        let profile = ProfileId::default_profile();
+        let store = BrowserStore::in_memory(state, IdGen::with_launch("t"));
+        let link = add(&store, &profile, "a");
+        let state = store.snapshot();
+        let containers = &state.profiles[&profile].containers;
+        let parent = containers[0].id.clone();
+        let own = containers[1].id.clone();
+        let set = |bookmark, container| {
+            store
+                .dispatch(Action::SetBookmarkContainer {
+                    bookmark,
+                    container,
+                })
+                .unwrap();
+        };
+        let resolve = || store.snapshot().bookmark_container(&profile, &link);
+        assert_eq!(resolve(), Default);
+        set(bar(&store, &profile), Some(parent.clone()));
+        assert_eq!(resolve(), In(parent.clone()));
+        set(link.clone(), Some(own.clone()));
+        assert_eq!(resolve(), In(own.clone()));
+        store
+            .dispatch(Action::DeleteContainer {
+                profile: profile.clone(),
+                container: own.clone(),
+            })
+            .unwrap();
+        assert_eq!(resolve(), Missing(own));
+        set(link.clone(), None);
+        assert_eq!(resolve(), In(parent));
+    }
+
+    #[test]
     fn a_deleted_folders_look_goes_only_once_gone_and_comes_back_on_undo() {
         let (store, profile) = store();
         let folder = store

@@ -417,15 +417,21 @@ impl BarCtx {
             .cloned()
     }
 
-    pub fn open(&self, url: &str, mode: OpenMode) {
-        open::open_url(&self.host, &self.window, url, mode);
+    pub fn open(&self, id: &BookmarkId, url: &str, mode: OpenMode) {
+        open_bookmark_url(&self.host, &self.window, id, url, mode);
     }
 
-    pub fn open_links(&self, urls: Vec<String>, mode: OpenAll, many: &'static str, cx: &mut App) {
+    pub fn open_links(
+        &self,
+        links: Vec<edits::Link>,
+        mode: OpenAll,
+        many: &'static str,
+        cx: &mut App,
+    ) {
         open_links_checked(
             Arc::clone(&self.host),
             self.window.clone(),
-            urls,
+            links,
             mode,
             many,
             cx,
@@ -436,26 +442,23 @@ impl BarCtx {
 pub fn open_links_checked(
     host: Arc<dyn UiHost>,
     window: WindowId,
-    urls: Vec<String>,
+    mut links: Vec<edits::Link>,
     mode: OpenAll,
     many: &'static str,
     cx: &mut App,
 ) {
-    let urls: Vec<String> = urls
-        .into_iter()
-        .filter(|url| !is_bookmarklet(url))
-        .collect();
-    if urls.is_empty() {
+    links.retain(|link| !is_bookmarklet(&link.url));
+    if links.is_empty() {
         return;
     }
-    if urls.len() <= MANY_LINKS {
-        open::open_links(&host, &window, &urls, mode);
+    if links.len() <= MANY_LINKS {
+        open::open_links(&host, &window, &links, mode);
         return;
     }
     let answer = host.confirm_in_window(
         window.clone(),
         crate::host::Confirmation {
-            title: format!("Open {} tabs?", urls.len()),
+            title: format!("Open {} tabs?", links.len()),
             message: many.to_owned(),
             confirm: "Open All".to_owned(),
             destructive: false,
@@ -463,7 +466,7 @@ pub fn open_links_checked(
     );
     cx.spawn(async move |_: &mut AsyncApp| {
         if answer.await.unwrap_or(false) {
-            open::open_links(&host, &window, &urls, mode);
+            open::open_links(&host, &window, &links, mode);
         }
     })
     .detach();
@@ -475,7 +478,13 @@ pub fn is_bookmarklet(url: &str) -> bool {
         .is_some_and(|head| head.eq_ignore_ascii_case("javascript:"))
 }
 
-pub fn open_bookmark_url(host: &Arc<dyn UiHost>, window: &WindowId, url: &str, mode: OpenMode) {
+pub fn open_bookmark_url(
+    host: &Arc<dyn UiHost>,
+    window: &WindowId,
+    id: &BookmarkId,
+    url: &str,
+    mode: OpenMode,
+) {
     if is_bookmarklet(url) {
         let active = host
             .store()
@@ -488,9 +497,9 @@ pub fn open_bookmark_url(host: &Arc<dyn UiHost>, window: &WindowId, url: &str, m
         return;
     }
     if keeps_pinned_page(&host.store().snapshot(), window, mode) {
-        return open_beside_pinned_tab(host, window, url);
+        return open_beside_pinned_tab(host, window, id, url);
     }
-    open::open_url(host, window, url, mode);
+    open::open_url_for(host, window, url, mode, Some(id));
 }
 
 pub fn keeps_pinned_page(state: &BrowserState, window: &WindowId, mode: OpenMode) -> bool {
@@ -500,11 +509,11 @@ pub fn keeps_pinned_page(state: &BrowserState, window: &WindowId, mode: OpenMode
             .is_some_and(|tab| state.in_pinned_container(tab.id.as_str()))
 }
 
-fn open_beside_pinned_tab(host: &Arc<dyn UiHost>, window: &WindowId, url: &str) {
+fn open_beside_pinned_tab(host: &Arc<dyn UiHost>, window: &WindowId, id: &BookmarkId, url: &str) {
     let tabs_in =
         |state: &BrowserState| state.window(window.as_str()).map_or(0, |w| w.tab_ids.len());
     let before = tabs_in(&host.store().snapshot());
-    open::open_url(host, window, url, OpenMode::Foreground);
+    open::open_url_for(host, window, url, OpenMode::Foreground, Some(id));
     if tabs_in(&host.store().snapshot()) > before {
         ardia_telemetry::counts::count("bookmarks_kept_pinned_tab");
     }
@@ -522,11 +531,10 @@ pub fn run_link_choice(
     host: &Arc<dyn UiHost>,
     window: &WindowId,
     choice: &str,
-    links: &[(String, String)],
+    links: Vec<edits::Link>,
     many: &'static str,
     cx: &mut App,
 ) -> bool {
-    let one = (links.len() == 1).then(|| links[0].0.clone());
     let mode = match choice {
         "tab" => Some(OpenMode::Foreground),
         "window" => Some(OpenMode::Window),
@@ -534,8 +542,8 @@ pub fn run_link_choice(
         "split" => Some(OpenMode::Split),
         _ => None,
     };
-    if let (Some(url), Some(mode)) = (one.as_ref(), mode) {
-        open_bookmark_url(host, window, url, mode);
+    if let ([link], Some(mode)) = (links.as_slice(), mode) {
+        open_bookmark_url(host, window, &link.id, &link.url, mode);
         return true;
     }
     let all = match choice {
@@ -545,12 +553,15 @@ pub fn run_link_choice(
         _ => None,
     };
     if let Some(mode) = all {
-        let urls = links.iter().map(|(url, _)| url.clone()).collect();
-        open_links_checked(Arc::clone(host), window.clone(), urls, mode, many, cx);
+        open_links_checked(Arc::clone(host), window.clone(), links, mode, many, cx);
         return true;
     }
     if choice == "copy" || choice == "copyMarkdown" {
-        copy_links(links, choice == "copyMarkdown", cx);
+        let copied: Vec<_> = links
+            .into_iter()
+            .map(|link| (link.url, link.title))
+            .collect();
+        copy_links(&copied, choice == "copyMarkdown", cx);
         return true;
     }
     false
@@ -659,31 +670,21 @@ fn run_bar_choice(
         return;
     };
     let found = node.as_ref().and_then(|id| tree.get(id.as_str()).cloned());
-    match &found {
-        Some(BookmarkNode::Url { url, title, .. }) => {
-            if run_link_choice(
-                &ctx.host,
-                &ctx.window,
-                choice,
-                &[(url.clone(), title.clone())],
-                LINKS_MANY,
-                cx,
-            ) {
-                return;
-            }
+    if let Some(found) = &found {
+        let id = found.id();
+        let links = edits::links_of(&tree, std::slice::from_ref(id));
+        let folder = matches!(found, BookmarkNode::Folder { .. });
+        let many = if folder { FOLDER_MANY } else { LINKS_MANY };
+        if run_link_choice(&ctx.host, &ctx.window, choice, links, many, cx) {
+            return;
         }
-        Some(BookmarkNode::Folder { id, .. }) => {
-            let links = edits::folder_links(&tree, id.as_str());
-            if run_link_choice(&ctx.host, &ctx.window, choice, &links, FOLDER_MANY, cx) {
-                return;
-            }
+        if folder {
             match choice {
                 "addGroup" => add_folder_to_sidebar(&ctx.host, id, &ctx.window, &ctx.profile),
                 "restoreArc" => restore_arc(&ctx.host, id, &ctx.window, &ctx.profile),
                 _ => {}
             }
         }
-        None => {}
     }
     let node_id = found.as_ref().map(|n| n.id().clone());
     let parent = found
@@ -1453,6 +1454,7 @@ fn bar_item(
     let menu = ctx.clone();
     let (id, url, folder) = (item.id.clone(), item.url.clone(), item.folder);
     let (hover_id, middle_url, menu_id) = (item.id.clone(), item.url.clone(), item.id.clone());
+    let middle_id = id.clone();
     let drag = BarDrag {
         ui: ctx.ui.clone(),
         since: motion_clock::now(),
@@ -1504,12 +1506,7 @@ fn bar_item(
         })
         .on_mouse_down(MouseButton::Middle, move |event, _, _| {
             if let Some(url) = middle_url.as_deref() {
-                open_bookmark_url(
-                    &middle.host,
-                    &middle.window,
-                    url,
-                    open_mode_for(event.modifiers, true),
-                );
+                middle.open(&middle_id, url, open_mode_for(event.modifiers, true));
             }
         })
         .on_mouse_down(MouseButton::Right, move |_, _, cx| {
@@ -1551,12 +1548,7 @@ fn bar_item(
                             return;
                         }
                         if let Some(url) = url.as_deref() {
-                            open_bookmark_url(
-                                &clicker.host,
-                                &clicker.window,
-                                url,
-                                open_mode_for(event.modifiers(), false),
-                            );
+                            clicker.open(&id, url, open_mode_for(event.modifiers(), false));
                         }
                     },
                 )
