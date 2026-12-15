@@ -23,14 +23,12 @@ fn added_query(original: &str, landed: &str) -> bool {
 pub enum OpeningLink {
     #[default]
     Current,
-    #[serde(skip)]
-    Pending(Millis),
     QueryAdded,
 }
 
 impl OpeningLink {
-    pub(crate) fn is_transient(&self) -> bool {
-        *self != Self::QueryAdded
+    pub fn is_current(&self) -> bool {
+        *self == Self::Current
     }
 }
 
@@ -52,22 +50,22 @@ impl Tab {
     }
 
     pub(crate) fn start_link_navigation(&mut self, url: &str, now: Millis) {
+        self.live.opening_started_at = self.url.is_empty().then_some(now);
+        if same_page_key(&self.url) != same_page_key(url) {
+            self.opening_link = OpeningLink::Current;
+        }
         if self.url.is_empty() {
             self.url = url.to_owned();
-            self.opening_link = OpeningLink::Pending(now);
-        } else if same_page_key(&self.url) != same_page_key(url) {
-            self.opening_link = OpeningLink::Current;
         }
     }
 
     pub(crate) fn note_link_navigation(&mut self, update: &PageUpdate, now: Millis) {
-        if self.opening_link == OpeningLink::Current {
-            return;
-        }
-        if matches!(self.opening_link, OpeningLink::Pending(_))
+        if self.live.opening_started_at.is_some()
             && (update.requested.is_some() || update.can_go_back == Some(true))
         {
-            self.opening_link = OpeningLink::Current;
+            self.live.opening_started_at = None;
+        }
+        if self.opening_link.is_current() && self.live.opening_started_at.is_none() {
             return;
         }
         let Some(next) = update.url.as_deref().filter(|url| *url != self.url) else {
@@ -76,14 +74,14 @@ impl Tab {
         let old = same_page_key(&self.url);
         let next = same_page_key(next);
         if old != next {
-            self.opening_link = match self.opening_link {
-                OpeningLink::Pending(start)
-                    if (0..=OPENING_QUERY_WINDOW_MS).contains(&now.saturating_sub(start))
-                        && added_query(old, next) =>
-                {
-                    OpeningLink::QueryAdded
-                }
-                _ => OpeningLink::Current,
+            let added = self.live.opening_started_at.take().is_some_and(|start| {
+                (0..=OPENING_QUERY_WINDOW_MS).contains(&now.saturating_sub(start))
+                    && added_query(old, next)
+            });
+            self.opening_link = if added {
+                OpeningLink::QueryAdded
+            } else {
+                OpeningLink::Current
             };
         }
     }

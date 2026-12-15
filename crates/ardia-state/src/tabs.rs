@@ -86,6 +86,7 @@ pub struct TabLive {
     pub navigation: Option<String>,
     pub discarded: bool,
     pub opened_by_page: bool,
+    pub opening_started_at: Option<Millis>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -183,7 +184,7 @@ pub struct Tab {
     pub chrome_opened: bool,
     #[serde(
         default,
-        skip_serializing_if = "crate::duplicate_tabs::OpeningLink::is_transient",
+        skip_serializing_if = "crate::duplicate_tabs::OpeningLink::is_current",
         deserialize_with = "json::lenient"
     )]
     pub opening_link: crate::duplicate_tabs::OpeningLink,

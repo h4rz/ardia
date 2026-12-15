@@ -74,7 +74,7 @@ impl Tx<'_> {
                     .unwrap_or_default();
                 if !tab.url.is_empty() {
                     tab.page = TabPage::loaded_at(&tab.url);
-                    tab.opening_link = crate::duplicate_tabs::OpeningLink::Pending(self.now);
+                    tab.live.opening_started_at = Some(self.now);
                 }
             }
         }
