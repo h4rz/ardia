@@ -88,6 +88,10 @@ impl AppCoordinator {
                 self.recover_crashed(&tab);
                 self.reload(tab, false);
             }
+            HostCommand::RestartArdia => {
+                ardia_telemetry::counts::count("page_launch_failed_restarts_chosen");
+                self.request_quit_to_relaunch();
+            }
             HostCommand::ResolveUnresponsive(tab, exit) => self.resolve_unresponsive_in(&tab, exit),
             HostCommand::SetMuted(tab, muted) => self.dispatch(Action::SetMuted { tab, muted }),
             HostCommand::SetZoom(tab, factor) => {

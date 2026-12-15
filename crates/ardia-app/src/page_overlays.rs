@@ -13,6 +13,11 @@ pub struct PageOverlayBook {
     pages: HashMap<TabId, PageOverlay>,
 }
 
+fn clear_crash(page: &mut PageOverlay) {
+    page.crashed = false;
+    page.launch_failed = false;
+}
+
 impl PageOverlayBook {
     pub fn overlay(&self, tab: &TabId) -> PageOverlay {
         self.pages.get(tab).cloned().unwrap_or_default()
@@ -45,20 +50,19 @@ impl PageOverlayBook {
                 page.status = (!text.is_empty()).then(|| hover_status(text));
                 page.status_at_top = page.status.is_some() && status_at_top(from_bottom);
             }),
-            EngineEvent::RendererGone { .. } if !quitting => self.edit(tab, |page| {
+            EngineEvent::RendererGone { status, .. } if !quitting => self.edit(tab, |page| {
                 page.crashed = true;
+                page.launch_failed = status == "launchFailed";
                 page.unresponsive = false;
                 page.status = None;
             }),
             EngineEvent::Unresponsive { .. } => self.edit(tab, |page| page.unresponsive = true),
             EngineEvent::Responsive { .. } => self.edit(tab, |page| page.unresponsive = false),
             EngineEvent::UrlChanged { .. } => self.edit(tab, |page| {
-                page.crashed = false;
+                clear_crash(page);
                 page.status = None;
             }),
-            EngineEvent::LoadingChanged { loading: true, .. } => {
-                self.edit(tab, |page| page.crashed = false)
-            }
+            EngineEvent::LoadingChanged { loading: true, .. } => self.edit(tab, clear_crash),
             EngineEvent::TabWillClose { .. } => self.pages.remove(tab).is_some(),
             _ => false,
         }
@@ -171,7 +175,9 @@ impl AppCoordinator {
     pub(crate) fn page_overlay_of(&self, tab: &TabId) -> PageOverlay {
         let (mut overlay, handoff) = {
             let bridge = self.bridge.lock();
-            (bridge.page_overlays.overlay(tab), bridge.handoffs.card(tab))
+            let mut overlay = bridge.page_overlays.overlay(tab);
+            overlay.can_restart = bridge.gpu_access.target.is_some();
+            (overlay, bridge.handoffs.card(tab))
         };
         overlay.handoff = handoff.map(|mut card| {
             if let Some(shown) = self.store().snapshot().tab(tab.as_str()) {
@@ -212,12 +218,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn recover_crashed(&self, tab: &TabId) {
-        if self
-            .bridge
-            .lock()
-            .page_overlays
-            .clear(tab, |page| page.crashed = false)
-        {
+        if self.bridge.lock().page_overlays.clear(tab, clear_crash) {
             self.signal.emit(HostTopics::PAGE);
         }
     }
@@ -334,12 +335,24 @@ mod tests {
         assert!(!book.apply(&tab, &gone, true, None));
         assert!(book.apply(&tab, &gone, false, None));
         assert!(book.overlay(&tab).crashed);
+        assert!(!book.overlay(&tab).launch_failed);
         let reload = EngineEvent::LoadingChanged {
             tab: engine_tab(),
             loading: true,
         };
         assert!(book.apply(&tab, &reload, false, None));
         assert!(!book.overlay(&tab).crashed);
+        let failed = EngineEvent::RendererGone {
+            tab: engine_tab(),
+            status: "launchFailed".into(),
+            code: 1003,
+        };
+        assert!(book.apply(&tab, &failed, false, None));
+        assert!(book.overlay(&tab).crashed);
+        assert!(book.overlay(&tab).launch_failed);
+        assert!(book.apply(&tab, &reload, false, None));
+        assert!(!book.overlay(&tab).crashed);
+        assert!(!book.overlay(&tab).launch_failed);
     }
 
     #[test]

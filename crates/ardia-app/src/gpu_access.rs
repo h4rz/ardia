@@ -515,9 +515,7 @@ fn check(app: &AppCoordinator) -> Check {
 }
 
 pub fn start(app: &Arc<AppCoordinator>, config: &LaunchConfig) {
-    if chosen_at_launch(&config.launch_options().to_args()) {
-        return;
-    }
+    let chosen = chosen_at_launch(&config.launch_options().to_args());
     let target = std::env::current_exe()
         .ok()
         .zip(std::env::current_dir().ok())
@@ -526,6 +524,9 @@ pub fn start(app: &Arc<AppCoordinator>, config: &LaunchConfig) {
         let mut bridge = app.bridge.lock();
         let gpu = &mut bridge.gpu_access;
         gpu.target = target;
+        if chosen {
+            return;
+        }
         gpu.enabled = true;
         if gpu.watching || matches!(gpu.notice, Notice::Answered) {
             false

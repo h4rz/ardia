@@ -99,6 +99,7 @@ pub enum HostCall {
         hard: bool,
     },
     Stop(TabId),
+    RestartArdia,
     Mute {
         tab: TabId,
         muted: bool,
@@ -1886,6 +1887,7 @@ impl UiHost for MockUiHost {
             HostCommand::RecoverCrashedPage(tab) => {
                 self.record(HostCall::Reload { tab, hard: false })
             }
+            HostCommand::RestartArdia => self.record(HostCall::RestartArdia),
             HostCommand::SetMuted(tab, muted) => {
                 self.record(HostCall::Mute {
                     tab: tab.clone(),

@@ -208,6 +208,7 @@ pub enum HostCommand {
     Reload(TabId, bool),
     StopLoading(TabId),
     RecoverCrashedPage(TabId),
+    RestartArdia,
     ResolveUnresponsive(TabId, bool),
     SetMuted(TabId, bool),
     SetZoom(TabId, f64),

@@ -35,6 +35,8 @@ pub struct PageOverlay {
     pub status: Option<String>,
     pub status_at_top: bool,
     pub crashed: bool,
+    pub launch_failed: bool,
+    pub can_restart: bool,
     pub unresponsive: bool,
     pub handoff: Option<HandoffCard>,
     pub agent: bool,
@@ -178,6 +180,7 @@ pub enum PaneOverlayMsg {
     },
     ShowFullHistory,
     Reload(TabId),
+    RestartArdia,
     Unresponsive {
         tab: TabId,
         exit: bool,
@@ -1022,6 +1025,7 @@ impl PaneOverlays {
                 return Some("showHistory");
             }
             PaneOverlayMsg::Reload(tab) => host.send(HostCommand::RecoverCrashedPage(tab)),
+            PaneOverlayMsg::RestartArdia => host.send(HostCommand::RestartArdia),
             PaneOverlayMsg::StopProgramControl => host.stop_program_control(),
             PaneOverlayMsg::DismissControlPill => {
                 self.control.dismissed(now);
@@ -1119,7 +1123,7 @@ impl PaneOverlays {
             ));
         }
         if overlay.crashed {
-            out.push(crashed_page(c, page, tab));
+            out.push(crashed_page(c, page, tab, overlay));
         } else if overlay.unresponsive {
             out.push(unresponsive_dialog(c, page, tab));
         }
@@ -1261,9 +1265,43 @@ fn pane_corners(div: gpui::Div, c: &Chrome) -> gpui::Div {
     }
 }
 
-fn crashed_page(c: &Chrome, page: Rect, tab: &TabId) -> AnyElement {
+fn crashed_page(c: &Chrome, page: Rect, tab: &TabId, overlay: &PageOverlay) -> AnyElement {
     let p = c.p;
     let colors = window_colors(c.look.dark);
+    let (selector, title, body, retry) = if overlay.launch_failed {
+        (
+            "sad-tab-launch-failed",
+            crate::i18n::t("Ardia couldn't open this page"),
+            crate::i18n::t("Restarting Ardia usually fixes this."),
+            PushButton::new("sad-tab-try-again", "Try Again", p),
+        )
+    } else {
+        (
+            "sad-tab",
+            crate::i18n::t("This tab needs to reload"),
+            crate::i18n::t("Something went wrong with this tab. Reloading often fixes it."),
+            PushButton::new("sad-tab-reload", "Reload", p),
+        )
+    };
+    let retry = retry.on_click(
+        c.emit
+            .click(Msg::PaneOverlay(PaneOverlayMsg::Reload(tab.clone()))),
+    );
+    let actions = if overlay.launch_failed && overlay.can_restart {
+        let restart = PushButton::new("sad-tab-restart", "Restart Ardia", p)
+            .kind(ButtonKind::Primary)
+            .on_click(c.emit.click(Msg::PaneOverlay(PaneOverlayMsg::RestartArdia)));
+        div()
+            .flex()
+            .flex_wrap()
+            .justify_center()
+            .gap(px(space::M))
+            .child(retry)
+            .child(restart)
+            .into_any_element()
+    } else {
+        retry.kind(ButtonKind::Primary).into_any_element()
+    };
     pane_corners(
         div()
             .absolute()
@@ -1279,7 +1317,7 @@ fn crashed_page(c: &Chrome, page: Rect, tab: &TabId) -> AnyElement {
             .p(px(space::XXXL)),
         c,
     )
-    .debug_selector(|| "sad-tab".into())
+    .debug_selector(move || selector.into())
     .child(
         div()
             .w(px(44.0))
@@ -1296,7 +1334,7 @@ fn crashed_page(c: &Chrome, page: Rect, tab: &TabId) -> AnyElement {
             .text_size(px(crate::primitives::tokens::type_size::large()))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(p.text)
-            .child(crate::i18n::t("This tab needs to reload")),
+            .child(title),
     )
     .child(
         div()
@@ -1305,18 +1343,9 @@ fn crashed_page(c: &Chrome, page: Rect, tab: &TabId) -> AnyElement {
             .text_size(px(crate::primitives::tokens::type_size::body()))
             .text_center()
             .text_color(p.text_secondary)
-            .child(crate::i18n::t(
-                "Something went wrong with this tab. Reloading often fixes it.",
-            )),
+            .child(body),
     )
-    .child(
-        PushButton::new("sad-tab-reload", "Reload", p)
-            .kind(ButtonKind::Primary)
-            .on_click(
-                c.emit
-                    .click(Msg::PaneOverlay(PaneOverlayMsg::Reload(tab.clone()))),
-            ),
-    )
+    .child(actions)
     .into_any_element()
 }
 
