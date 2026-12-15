@@ -138,17 +138,13 @@ pub(crate) fn open_url_for(
                 return;
             }
             let background = mode == OpenMode::Background;
-            let opener = active.filter(|tab| {
-                background
-                    && (bookmark.is_none() || container.is_some() || tab.container_id.is_none())
-            });
             host.dispatch(Action::NewTab {
                 window: window.clone(),
                 tab: NewTab {
                     url: Some(url.to_owned()),
                     background,
                     container,
-                    opener: opener.map(|tab| tab.id.clone()),
+                    opener: active.filter(|_| background).map(|tab| tab.id.clone()),
                     ..NewTab::default()
                 },
             });
