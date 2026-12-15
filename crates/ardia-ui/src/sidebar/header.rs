@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use crate::scale::px;
 use crate::window::place_at::PlaceAt;
+use ardia_state::settings::ShowDownloadsButton;
 use ardia_state::shortcuts::Platform;
 use ardia_state::windows::{Popover, WindowKind};
 use ardia_theme::layout::{lights, sidebar};
@@ -110,7 +111,7 @@ fn header_actions_crowded(c: &Chrome) -> bool {
         return false;
     }
     let update = crate::sidebar::update_button::width(c, crate::sidebar::update_button::Fit::Icon);
-    let downloads = if has_downloads(c) {
+    let downloads = if shows_downloads(c) {
         DOWNLOADS_SIZE
     } else {
         0.0
@@ -128,12 +129,13 @@ pub fn minimal_parts_hidden(c: &Chrome) -> bool {
     crate::sidebar::row_look::quiet(c)
 }
 
-pub fn has_downloads(c: &Chrome) -> bool {
+pub fn shows_downloads(c: &Chrome) -> bool {
     !minimal_parts_hidden(c)
         && !ardia_theme::theme_look::hides("downloads")
-        && !crate::pages::downloads::shown_downloads(c.state, &c.window.id)
-            .items
-            .is_empty()
+        && (c.state.settings.show_downloads_button == ShowDownloadsButton::Always
+            || !crate::pages::downloads::shown_downloads(c.state, &c.window.id)
+                .items
+                .is_empty())
 }
 
 fn caption_row(c: &Chrome) -> f32 {
@@ -861,7 +863,7 @@ fn header_tools(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
 
 pub fn header(c: &Chrome) -> AnyElement {
     let arc = c.layout.sidebar_shows_address();
-    let downloads_here = has_downloads(c) && !downloads_in_footer(c);
+    let downloads_here = shows_downloads(c) && !downloads_in_footer(c);
     let base = window_drag(div())
         .id("sidebar-header")
         .debug_selector(|| "sidebar-header".into())
