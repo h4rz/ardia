@@ -767,7 +767,7 @@ mod tests {
     }
 
     #[test]
-    fn without_a_theme_file_menus_and_command_fields_keep_dias_stock_ink() {
+    fn without_a_theme_file_menus_command_fields_and_group_boxes_keep_dias_stock_ink() {
         let _theme = ardia_theme::theme_file::base_theme_here(None);
         let state = state();
         for increase_contrast in [false, true] {
@@ -795,7 +795,7 @@ mod tests {
     }
 
     #[test]
-    fn a_theme_file_moves_menu_hover_and_command_field_ink_with_its_roles() {
+    fn a_theme_file_moves_menu_hover_command_field_ink_and_group_boxes_with_their_roles() {
         const DARK: [&str; 7] = [
             "#4A4FD880",
             "#1B1B2F",
