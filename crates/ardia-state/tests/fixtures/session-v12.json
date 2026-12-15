@@ -931,6 +931,7 @@
   "showTopAppBadges": false,
   "showUnreadCounts": false,
   "sidebarMediaControls": true,
+  "speakerClickUnmutes": true,
   "sidebarSide": "left",
   "sidebarTextContrast": "auto",
   "sidebarTextSize": "default",

@@ -934,6 +934,8 @@ pub const ROWS: &[Row] = &[
     row("tabs.showFullUrlInTabHoverMenu", Tabs, "Tabs and Top Apps", "Show full address in tab hover menu", Toggle("showFullUrlInTabHoverMenu"))
         .says("Off, it shows only the domain.")
         .keys("hover hover card popup url address link domain full url path"),
+    row("tabs.speakerClickUnmutes", Tabs, "Tabs and Top Apps", "Click the speaker to unmute", Toggle("speakerClickUnmutes"))
+        .explains("Off, clicking a muted speaker selects the tab. Use the tab's menu to unmute it.").keys("mute tab unmute site sound audio speaker icon accidental clicks"),
     row("tabs.autoPictureInPicture", Tabs, "Tabs and Top Apps", "Automatic Picture in Picture", Toggle("autoPictureInPicture"))
         .says("Videos and calls pop out when you switch tabs or leave the window.")
         .keys("pip video floating mini player"),

@@ -58,6 +58,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "autoPictureInPicture",
     "playingNowAcrossProfiles",
     "sidebarMediaControls",
+    "speakerClickUnmutes",
     "commandScrollZoom",
     "defaultPageZoom",
     "blockAutoplayEverywhere",

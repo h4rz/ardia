@@ -1335,6 +1335,7 @@ fn favicon_speaker_badge(
                 size: (AUDIO_BADGE, AUDIO_BADGE),
                 radius: AUDIO_BADGE / 2.0,
                 backing: Some(hsla(c.look.theme.window_tint[0])),
+                scale_on_press: false,
             },
             glyph,
         )
@@ -1468,6 +1469,7 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
                     size: (16., 16.),
                     radius: 4.,
                     backing: None,
+                    scale_on_press: false,
                 },
                 glyph,
             )

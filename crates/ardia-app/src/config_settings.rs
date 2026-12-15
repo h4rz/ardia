@@ -78,6 +78,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("autoPictureInPicture", "must be true or false"),
     ("playingNowAcrossProfiles", "must be true or false"),
     ("sidebarMediaControls", "must be true or false"),
+    ("speakerClickUnmutes", "must be true or false"),
     ("commandScrollZoom", "must be true or false"),
     (
         "defaultPageZoom",
