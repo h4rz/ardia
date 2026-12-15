@@ -186,7 +186,20 @@ impl AppCoordinator {
                     return false;
                 }
                 crate::peek_links::spend_mouse_up();
-                self.activate_link_tab(target);
+                if !self.activate_link_tab(target) {
+                    log::warn!("The matching tab disappeared while closing {engine_tab}");
+                    self.dispatch_quietly(Action::NewTab {
+                        window: window.clone(),
+                        tab: ardia_state::NewTab {
+                            url: Some(rewrite.unwrap_or(url).to_owned()),
+                            profile: Some(source.profile_id.clone()),
+                            container: container.cloned(),
+                            opener: Some(opener.clone()),
+                            by_page: true,
+                            ..Default::default()
+                        },
+                    });
+                }
                 true
             }
             LinkRoute::Peek => {

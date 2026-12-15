@@ -237,13 +237,10 @@ impl AppCoordinator {
             window,
             anchor,
         } = target;
-        if self
-            .dispatch_action(Action::ActivateTab { tab: tab.clone() })
-            .is_err()
-        {
+        if self.dispatch_action(Action::ActivateTab { tab }).is_err() {
             return false;
         }
-        if let Some(input) = anchor {
+        if let Some((tab, input)) = anchor {
             crate::control_decide::passing_gate(|| {
                 self.dispatch_action(Action::Navigate { tab, input })
             })

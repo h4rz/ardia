@@ -657,7 +657,9 @@ impl Tx<'_> {
         if url.is_empty() {
             return Err(ActionError::Invalid("there is nothing to open"));
         }
-        if !tab.url.is_empty() {
+        let same_page = crate::duplicate_tabs::same_page_key(&tab.url)
+            == crate::duplicate_tabs::same_page_key(&url);
+        if !tab.url.is_empty() && !same_page {
             self.forget_openers(&tab.window_id, &tab.profile_id);
         }
         let switching = crate::engines::typed_navigation_engine(self.s, &tab, &url)
@@ -665,7 +667,7 @@ impl Tx<'_> {
         let now = self.now;
         if let Some(t) = self.tab_mut(id) {
             t.live.opening_started_at = t.url.is_empty().then_some(now);
-            t.query_added_on_open = false;
+            t.query_added_on_open &= same_page;
             if t.url.is_empty() {
                 t.url = url.clone();
             }

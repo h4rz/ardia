@@ -146,7 +146,7 @@ pub fn front_incognito(state: &BrowserState) -> Option<FrontIncognito> {
 pub(crate) struct LinkTab {
     pub tab: TabId,
     pub window: WindowId,
-    pub anchor: Option<String>,
+    pub anchor: Option<(TabId, String)>,
 }
 
 pub(crate) fn existing_tab(
@@ -218,7 +218,7 @@ pub(crate) fn existing_tab(
     let anchor = url
         .fragment()
         .filter(|fragment| !fragment.is_empty() && *fragment != old)
-        .map(|fragment| format!("{base}#{fragment}"));
+        .map(|fragment| (page.id.clone(), format!("{base}#{fragment}")));
     Some(LinkTab {
         tab: tab.id.clone(),
         window: tab.window_id.clone(),
@@ -639,9 +639,24 @@ mod tests {
             )
             .is_none()
         );
-        let local = existing_tab(&s, &second, &profile, url, None, None, None).unwrap();
+        let link = format!("{url}#intro");
+        let local = existing_tab(&s, &second, &profile, &link, None, None, None).unwrap();
         assert_eq!(local.window, second);
         assert_ne!(local.tab, tab);
+        let (page, input) = local.anchor.unwrap();
+        assert_eq!(page, tab);
+        assert_eq!(input, format!("{url}?sk=42#intro"));
+        act(&mut s, Action::ActivateTab { tab: local.tab });
+        act(
+            &mut s,
+            Action::Navigate {
+                tab: page,
+                input: input.clone(),
+            },
+        );
+        let active = s.active_tab(second.as_str()).unwrap();
+        assert_eq!(active.id, tab);
+        assert_eq!(active.live.navigation.as_deref(), Some(input.as_str()));
     }
 
     #[test]

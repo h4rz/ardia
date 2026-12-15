@@ -26,7 +26,13 @@ impl Tab {
     }
 
     pub(crate) fn note_link_navigation(&mut self, update: &PageUpdate, now: Millis) {
-        if self.live.opening_started_at.is_none() && !self.query_added_on_open {
+        if self.query_added_on_open {
+            if let Some(next) = update.url.as_deref() {
+                self.query_added_on_open = same_page_key(&self.url) == same_page_key(next);
+            }
+            return;
+        }
+        if self.live.opening_started_at.is_none() {
             return;
         }
         if update.requested.is_some() || update.can_go_back == Some(true) {
@@ -151,6 +157,18 @@ mod tests {
         let saved = serde_json::to_value(store.snapshot().tabs[&ids[0]].as_ref()).unwrap();
         let restored: Tab = serde_json::from_value(saved).unwrap();
         assert!(restored.matches_open_link(OPEN));
+        let tab = ids[0].clone();
+        for fragment in ["install", "next"] {
+            let input = format!("{LANDED}#{fragment}");
+            store
+                .dispatch(Action::Navigate {
+                    tab: tab.clone(),
+                    input: input.clone(),
+                })
+                .unwrap();
+            update(0, &input, 200, true);
+            assert!(matches(0, OPEN));
+        }
         assert!(!matches(0, "https://a.test/artifact/1?sk=two"));
         update(0, "https://a.test/artifact/1?sk=two", 200, false);
         assert!(!matches(0, OPEN));
