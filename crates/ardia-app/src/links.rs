@@ -34,7 +34,7 @@ impl Batch {
 
 #[derive(Default)]
 struct OpenedInBatch {
-    last: std::collections::HashMap<(WindowId, ProfileId), TabId>,
+    last: std::collections::HashMap<(WindowId, ProfileId), (TabId, usize)>,
     replacements: std::collections::HashMap<WindowId, WindowId>,
 }
 
@@ -42,7 +42,7 @@ struct OpenedInBatch {
 pub struct BatchOpened(std::sync::Arc<parking_lot::Mutex<OpenedInBatch>>);
 
 impl BatchOpened {
-    pub fn last(&self, window: &WindowId, profile: &ProfileId) -> Option<TabId> {
+    pub fn last(&self, window: &WindowId, profile: &ProfileId) -> Option<(TabId, usize)> {
         self.0
             .lock()
             .last
@@ -51,7 +51,10 @@ impl BatchOpened {
     }
 
     pub fn remember(&self, window: WindowId, profile: ProfileId, tab: TabId) {
-        self.0.lock().last.insert((window, profile), tab);
+        let mut opened = self.0.lock();
+        let key = (window, profile);
+        let count = opened.last.get(&key).map_or(1, |(_, n)| n + 1);
+        opened.last.insert(key, (tab, count));
     }
 
     pub fn replaced(&self, closed: WindowId, by: WindowId) {
@@ -140,7 +143,90 @@ pub fn front_incognito(state: &BrowserState) -> Option<FrontIncognito> {
         })
 }
 
-pub(crate) fn is_web_link(url: &str) -> bool {
+pub(crate) struct LinkTab {
+    pub tab: TabId,
+    pub window: WindowId,
+    pub anchor: Option<String>,
+}
+
+pub(crate) fn existing_tab(
+    state: &BrowserState,
+    window: &WindowId,
+    profile: &ProfileId,
+    url: &str,
+    container: Option<&ardia_state::ContainerId>,
+    opener: Option<&TabId>,
+    group: Option<&GroupId>,
+) -> Option<LinkTab> {
+    use ardia_state::settings::SwitchToExistingTab;
+    let scope = state.settings.switch_to_existing_tab;
+    if scope == SwitchToExistingTab::Off || !is_web_link(url) {
+        return None;
+    }
+    let destination = state
+        .windows
+        .get(window)
+        .filter(|w| w.kind.shows_sidebar())?;
+    let url = url::Url::parse(url).ok()?;
+    let (tab, page) = state
+        .tabs
+        .values()
+        .filter(|tab| {
+            &tab.profile_id == profile
+                && tab.container_id.as_ref() == container
+                && Some(&tab.id) != opener
+                && !tab.live.peek
+                && !ardia_state::pin_share::is_top_app(tab)
+                && (&tab.window_id == window
+                    || (scope == SwitchToExistingTab::Everywhere
+                        && state
+                            .windows
+                            .get(&tab.window_id)
+                            .is_some_and(|w| w.kind == destination.kind)))
+                && group
+                    .is_none_or(|id| state.group_of(tab.id.as_str()).is_some_and(|g| &g.id == id))
+        })
+        .filter_map(|tab| {
+            let page = if tab.page.has_page()
+                || ardia_state::pin_share::is_page_unloaded(state, &tab.id)
+            {
+                tab
+            } else {
+                ardia_state::pin_share::holder_of(state, &tab.id).unwrap_or(tab)
+            };
+            (Some(&page.id) != opener && page.matches_open_link(url.as_str()))
+                .then_some((tab, page))
+        })
+        .max_by_key(|(tab, _)| {
+            (
+                &tab.window_id == window,
+                tab.last_active_at,
+                state
+                    .active_tab(tab.window_id.as_str())
+                    .is_some_and(|active| active.id == tab.id),
+                std::cmp::Reverse(
+                    state
+                        .focus_order
+                        .iter()
+                        .position(|id| id == &tab.window_id)
+                        .unwrap_or(usize::MAX),
+                ),
+            )
+        })?;
+    let current = page.live.navigation.as_deref().unwrap_or(&page.url);
+    let (base, old) = current.split_once('#').unwrap_or((current, ""));
+    let anchor = url
+        .fragment()
+        .filter(|fragment| !fragment.is_empty() && *fragment != old)
+        .map(|fragment| format!("{base}#{fragment}"));
+    Some(LinkTab {
+        tab: tab.id.clone(),
+        window: tab.window_id.clone(),
+        anchor,
+    })
+}
+
+fn is_web_link(url: &str) -> bool {
     let head = url.get(..8).unwrap_or(url).to_ascii_lowercase();
     head.starts_with("http://") || head.starts_with("https://")
 }
@@ -493,6 +579,69 @@ mod tests {
         state
             .apply(action, 2, &IdGen::with_launch("links"))
             .unwrap()
+    }
+
+    #[test]
+    fn links_match_the_live_page_of_a_local_pin_but_not_the_opener_or_another_container() {
+        let mut s = state();
+        let (first, profile) = open_window(&mut s, WindowKind::Main);
+        let (second, _) = open_window(&mut s, WindowKind::Main);
+        let ids = IdGen::with_launch("link-pin");
+        let url = "https://design.test/artifact";
+        let tab = s
+            .apply(
+                Action::NewTab {
+                    window: first.clone(),
+                    tab: ardia_state::NewTab {
+                        url: Some(url.into()),
+                        pin: Some(ardia_state::model::TabPin::Row),
+                        ..Default::default()
+                    },
+                },
+                3,
+                &ids,
+            )
+            .unwrap()
+            .tab
+            .unwrap();
+        s.apply(
+            Action::UpdatePage {
+                tab: tab.clone(),
+                update: ardia_state::actions::PageUpdate {
+                    url: Some(format!("{url}?sk=42")),
+                    ..Default::default()
+                },
+            },
+            4,
+            &ids,
+        )
+        .unwrap();
+        act(
+            &mut s,
+            Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new()
+                    .set("switchToExistingTab", "sameWindow"),
+                from_sync: false,
+            },
+        );
+        let container = &s.profiles[&profile].containers[1].id;
+        assert!(existing_tab(&s, &first, &profile, url, Some(container), None, None).is_none());
+        assert!(existing_tab(&s, &first, &profile, url, None, Some(&tab), None).is_none());
+        assert!(
+            existing_tab(
+                &s,
+                &first,
+                &profile,
+                url,
+                None,
+                None,
+                Some(&GroupId::new("another"))
+            )
+            .is_none()
+        );
+        let local = existing_tab(&s, &second, &profile, url, None, None, None).unwrap();
+        assert_eq!(local.window, second);
+        assert_ne!(local.tab, tab);
     }
 
     #[test]
@@ -1089,7 +1238,7 @@ mod tests {
                 app.open_url("https://docs.test/page?other");
                 settle(&app);
                 let before = urls(&app).len();
-                app.open_url("https://docs.test/page/#heading");
+                app.open_url("https://DOCS.test:443/page/#heading");
                 settle(&app);
                 assert_eq!(
                     urls(&app).len(),
@@ -1098,6 +1247,11 @@ mod tests {
                 );
                 if reuse_here {
                     let current = app.store().snapshot();
+                    let shown = &current.tabs[&original.id];
+                    assert_eq!(
+                        shown.live.navigation.as_ref().unwrap_or(&shown.url),
+                        "https://docs.test/page#heading"
+                    );
                     assert_eq!(
                         current.active_tab(original.window_id.as_str()).unwrap().id,
                         original.id
@@ -1205,15 +1359,24 @@ mod tests {
         #[test]
         fn a_queued_batch_keeps_its_order_when_app_links_go_first() {
             let _scope = crate::control_scope::ControlScope::isolated();
-            let app = app(tabs_in_main_windows().set("appLinksFirst", true));
+            let app = app(tabs_in_main_windows()
+                .set("appLinksFirst", true)
+                .set("switchToExistingTab", "sameWindow"));
             app.queue_urls(["https://first.test/".to_owned()]);
             settle(&app);
             app.queue_urls(
-                ["https://a.test/", "https://b.test/", "https://c.test/"].map(str::to_owned),
+                [
+                    "https://first.test/",
+                    "https://a.test/",
+                    "https://b.test/",
+                    "https://c.test/",
+                ]
+                .map(str::to_owned),
             );
             settle(&app);
             let all = urls(&app);
             let at = all.iter().position(|u| u == "https://a.test/").unwrap();
+            assert_eq!(at, 0, "{all:?}");
             assert_eq!(
                 all[at..at + 3],
                 ["https://a.test/", "https://b.test/", "https://c.test/"],

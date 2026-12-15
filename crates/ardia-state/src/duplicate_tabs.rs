@@ -22,21 +22,16 @@ impl Tab {
     pub fn matches_open_link(&self, url: &str) -> bool {
         let key = same_page_key(url);
         let current = same_page_key(self.live.navigation.as_deref().unwrap_or(&self.url));
-        current == key
-            || (self.live.can_match_opening_url
-                && self
-                    .page
-                    .navigation()
-                    .is_some_and(|nav| same_page_key(nav) == key)
-                && added_query(key, current))
+        current == key || (self.query_added_on_open && added_query(key, current))
     }
 
     pub(crate) fn note_link_navigation(&mut self, update: &PageUpdate, now: Millis) {
-        if !self.live.can_match_opening_url {
+        if self.live.opening_started_at.is_none() && !self.query_added_on_open {
             return;
         }
-        if update.can_go_back == Some(true) || update.requested.is_some() {
-            self.live.can_match_opening_url = false;
+        if update.requested.is_some() || update.can_go_back == Some(true) {
+            self.live.opening_started_at = None;
+            self.query_added_on_open = false;
             return;
         }
         let Some(next) = update.url.as_deref().filter(|url| *url != self.url) else {
@@ -45,9 +40,10 @@ impl Tab {
         let old = same_page_key(&self.url);
         let next = same_page_key(next);
         if old != next {
-            self.live.can_match_opening_url = (0..=OPENING_QUERY_WINDOW_MS)
-                .contains(&now.saturating_sub(self.created_at))
-                && added_query(old, next);
+            self.query_added_on_open = self.live.opening_started_at.take().is_some_and(|start| {
+                (0..=OPENING_QUERY_WINDOW_MS).contains(&now.saturating_sub(start))
+                    && added_query(old, next)
+            });
         }
     }
 }
@@ -146,6 +142,15 @@ mod tests {
         update(0, LANDED, 100, false);
         assert!(matches(0, OPEN));
         assert!(matches(0, LANDED));
+        store
+            .dispatch(Action::SleepTabs {
+                tabs: vec![ids[0].clone()],
+            })
+            .unwrap();
+        assert!(matches(0, OPEN));
+        let saved = serde_json::to_value(store.snapshot().tabs[&ids[0]].as_ref()).unwrap();
+        let restored: Tab = serde_json::from_value(saved).unwrap();
+        assert!(restored.matches_open_link(OPEN));
         assert!(!matches(0, "https://a.test/artifact/1?sk=two"));
         update(0, "https://a.test/artifact/1?sk=two", 200, false);
         assert!(!matches(0, OPEN));
@@ -158,6 +163,36 @@ mod tests {
         for i in 1..=6 {
             assert!(!matches(i, OPEN), "tab {i}");
         }
+    }
+
+    #[test]
+    fn opening_time_starts_when_a_blank_tab_first_navigates() {
+        let (store, _, ids) = store_with(&[""]);
+        let tab = ids[0].clone();
+        let now = store.snapshot().tabs[&tab].created_at + 60_000;
+        let link = "https://a.test/artifact";
+        store
+            .dispatch_at(
+                Action::Navigate {
+                    tab: tab.clone(),
+                    input: link.into(),
+                },
+                now,
+            )
+            .unwrap();
+        store
+            .dispatch_at(
+                Action::UpdatePage {
+                    tab: tab.clone(),
+                    update: PageUpdate {
+                        url: Some(format!("{link}?sk=one")),
+                        ..Default::default()
+                    },
+                },
+                now + 100,
+            )
+            .unwrap();
+        assert!(store.snapshot().tabs[&tab].matches_open_link(link));
     }
 
     #[test]

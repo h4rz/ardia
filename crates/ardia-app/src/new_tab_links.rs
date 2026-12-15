@@ -161,27 +161,32 @@ impl AppCoordinator {
                 let Some(source) = state.tab(opener.as_str()) else {
                     return false;
                 };
-                if !self.switch_to_existing_tab(
-                    window.as_str(),
-                    source.profile_id.as_str(),
+                let Some(target) = crate::links::existing_tab(
+                    &state,
+                    window,
+                    &source.profile_id,
                     rewrite.unwrap_or(url),
                     container,
+                    Some(opener),
                     None,
-                ) {
+                ) else {
                     return false;
-                }
-                crate::peek_links::spend_mouse_up();
+                };
+                let Some(engine) = self.engine() else {
+                    return false;
+                };
                 self.bridge.lock().closing_tabs.insert(engine_tab);
-                if let Some(engine) = self.engine()
-                    && let Err(problem) = engine.close_now(engine_tab)
+                if let Err(problem) = engine.close_now(engine_tab)
                     && !problem.is_gone()
                 {
                     self.bridge.lock().closing_tabs.remove(&engine_tab);
                     log::warn!(
-                        "{engine_tab} couldn't close after switching to an existing tab: {problem}"
+                        "{engine_tab} couldn't close before switching to an existing tab: {problem}"
                     );
                     return false;
                 }
+                crate::peek_links::spend_mouse_up();
+                self.activate_link_tab(target);
                 true
             }
             LinkRoute::Peek => {

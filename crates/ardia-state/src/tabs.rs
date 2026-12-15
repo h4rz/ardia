@@ -86,7 +86,7 @@ pub struct TabLive {
     pub navigation: Option<String>,
     pub discarded: bool,
     pub opened_by_page: bool,
-    pub can_match_opening_url: bool,
+    pub opening_started_at: Option<Millis>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -182,6 +182,13 @@ pub struct Tab {
         deserialize_with = "json::true_flag"
     )]
     pub chrome_opened: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "json::is_false",
+        serialize_with = "json::serialize_true",
+        deserialize_with = "json::true_flag"
+    )]
+    pub query_added_on_open: bool,
     #[serde(default, deserialize_with = "json::millis")]
     pub created_at: Millis,
     #[serde(default, deserialize_with = "json::millis")]
@@ -291,6 +298,7 @@ impl Tab {
             pin_key,
             engine,
             chrome_opened,
+            query_added_on_open,
             created_at,
             last_active_at: _,
             restored_at,
@@ -321,6 +329,7 @@ impl Tab {
             && *pin_key == other.pin_key
             && *engine == other.engine
             && *chrome_opened == other.chrome_opened
+            && *query_added_on_open == other.query_added_on_open
             && *created_at == other.created_at
             && *restored_at == other.restored_at
             && *extra == other.extra
@@ -364,6 +373,7 @@ impl Tab {
             container_id: None,
             engine: None,
             chrome_opened: false,
+            query_added_on_open: false,
             created_at: now,
             last_active_at: now,
             restored_at: None,
