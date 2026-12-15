@@ -445,14 +445,8 @@ pub fn clearable(state: &BrowserState, window: &str) -> Vec<TabId> {
 }
 
 pub fn clearable_in(sections: &Sections, state: &BrowserState, window: &str) -> Vec<TabId> {
-    let active = state.active_tab(window).map(|t| t.id.clone());
-    sections
-        .unpinned
-        .iter()
-        .flat_map(Entry::tab_ids)
-        .filter(|id| Some(id) != active.as_ref())
-        .filter(|id| state.tab(id.as_str()).is_some_and(|t| !t.live.audible))
-        .collect()
+    let unpinned = sections.unpinned.iter().flat_map(Entry::tab_ids).collect();
+    state.clearable_unpinned(window, unpinned)
 }
 
 pub fn entry_holds(entry: &Entry, tab: &TabId) -> bool {

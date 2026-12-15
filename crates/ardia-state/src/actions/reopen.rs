@@ -2,10 +2,42 @@ use super::*;
 
 pub const CLEAR_SELECTED_TAB_CLOSES: &str = "clear_selected_tab_closes";
 
+impl BrowserState {
+    pub fn clearable_unpinned(&self, window: &str, unpinned: Vec<TabId>) -> Vec<TabId> {
+        let active = self.active_tab(window).map(|t| &t.id);
+        let mut kept = HashSet::new();
+        for tab in self.view_tabs(window, None) {
+            let page = crate::pin_share::holder_of_page(Some(tab))
+                .and_then(|id| self.tabs.get(id))
+                .unwrap_or(tab);
+            if Some(&tab.id) == active || page.live.audible {
+                kept.insert(tab.id.clone());
+                if let Some(split) = self.split_of(tab.id.as_str()) {
+                    kept.extend(split.tab_ids());
+                }
+            }
+        }
+        let cleared: Vec<TabId> = unpinned
+            .iter()
+            .filter(|t| !kept.contains(*t))
+            .cloned()
+            .collect();
+        if cleared.is_empty()
+            && unpinned.iter().any(|id| {
+                self.tabs.get(id).is_some_and(|t| !t.url.is_empty())
+                    || self.split_of(id.as_str()).is_some()
+            })
+        {
+            return unpinned;
+        }
+        cleared
+    }
+}
+
 impl Tx<'_> {
     pub(super) fn clear_unpinned(&mut self, window: &WindowId) -> Result<usize, ActionError> {
         let w = self.require_window(window)?;
-        let view: Vec<TabId> = w
+        let unpinned = w
             .tab_ids
             .iter()
             .filter(|t| {
@@ -14,60 +46,11 @@ impl Tx<'_> {
                     .get(*t)
                     .is_some_and(|t| t.profile_id == w.profile_id)
             })
-            .cloned()
-            .collect();
-        let unpinned: Vec<TabId> = view
-            .iter()
             .filter(|t| !self.s.in_pinned_container(t.as_str()))
             .cloned()
             .collect();
-        let active = w.active_tab().cloned();
-        let with_panes = |ids: Vec<TabId>| -> HashSet<TabId> {
-            let mut out: HashSet<TabId> = ids.iter().cloned().collect();
-            for id in &ids {
-                if let Some(split) = self.s.split_of(id.as_str()) {
-                    out.extend(split.tab_ids());
-                }
-            }
-            out
-        };
-        let playing = |id: &TabId| {
-            self.s
-                .tabs
-                .get(id)
-                .map(|t| {
-                    crate::pin_share::holder_of_page(Some(t))
-                        .and_then(|h| self.s.tabs.get(h))
-                        .unwrap_or(t)
-                })
-                .is_some_and(|t| t.live.audible)
-        };
-        let kept = with_panes(
-            view.iter()
-                .filter(|t| Some(*t) == active.as_ref() || playing(t))
-                .cloned()
-                .collect(),
-        );
-        let mut cleared: Vec<TabId> = unpinned
-            .iter()
-            .filter(|t| !kept.contains(*t))
-            .cloned()
-            .collect();
-        if cleared.is_empty() && active.as_ref().is_some_and(|a| unpinned.contains(a)) {
-            let still_playing = with_panes(view.iter().filter(|t| playing(t)).cloned().collect());
-            let selected: Vec<TabId> = unpinned
-                .iter()
-                .filter(|t| !still_playing.contains(*t))
-                .cloned()
-                .collect();
-            if !selected
-                .iter()
-                .all(|t| self.s.tabs[t].url.is_empty() && self.s.split_of(t.as_str()).is_none())
-            {
-                cleared = selected;
-            }
-        }
-        let selected_cleared = active.as_ref().is_some_and(|a| cleared.contains(a));
+        let cleared = self.s.clearable_unpinned(window.as_str(), unpinned);
+        let selected_cleared = w.active_tab().is_some_and(|a| cleared.contains(a));
         let closed = self.close_undoably(window, cleared, true)?;
         if selected_cleared && closed > 0 {
             self.out.counts.push((CLEAR_SELECTED_TAB_CLOSES, 1));
@@ -302,7 +285,17 @@ impl Tx<'_> {
             .selected
             .filter(|s| self.s.tabs.get(s).is_some_and(|t| t.window_id == *window))
         {
-            self.activate(&selected);
+            let refill = self.s.active_tab(window.as_str()).map(|t| t.id.clone());
+            if let Some(refill) = refill
+                && !snapshot.tab_order.contains(&refill)
+                && self
+                    .s
+                    .fresh_tab_returns_to(refill.as_str(), selected.as_str())
+            {
+                self.cancel_fresh_tab(&refill, &selected)?;
+            } else {
+                self.activate(&selected);
+            }
         }
         Ok(restored.len())
     }

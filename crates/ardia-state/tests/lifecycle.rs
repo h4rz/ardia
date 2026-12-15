@@ -711,9 +711,10 @@ fn clearing_unpinned_tabs_and_undo_invalidation() {
     e.pin(&pin, TabPin::Row);
     e.set_page(&music, |u| u.audible = Some(true));
     let window = e.win.clone();
-    e.act(Action::ClearUnpinned {
+    let clear = Action::ClearUnpinned {
         window: window.clone(),
-    });
+    };
+    e.act(clear.clone());
     e.assert_urls(&["pinned.com", "music.com", "current.com"]);
     assert_eq!(e.active(), current);
     e.act(Action::UndoClear {
@@ -721,7 +722,15 @@ fn clearing_unpinned_tabs_and_undo_invalidation() {
     });
     e.assert_urls(&["pinned.com", "music.com", "a.com", "current.com"]);
     assert!(e.s().closed.tabs.is_empty());
-    e.invalid(Action::UndoClear { window });
+    e.invalid(Action::UndoClear {
+        window: window.clone(),
+    });
+    e.act(clear.clone());
+    e.act(clear);
+    e.assert_urls(&["pinned.com"]);
+    e.act(Action::UndoClear { window });
+    e.assert_urls(&["pinned.com", "music.com", "current.com"]);
+    assert_eq!(e.active(), current);
     e.check();
 
     for by_pin in [true, false] {

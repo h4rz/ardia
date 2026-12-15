@@ -1238,10 +1238,14 @@ fn divider_actions_clear_and_tidy_tabs_with_undo_toasts(cx: &mut TestAppContext)
     let toasts = b.toasts();
     assert!(b.tab_count() == 1 && toasts.len() == 1);
     assert!(toasts[0].message == "Cleared 3 Tabs" && b.shown(cx, "toasts"));
+    let kept = b.active_tab().url;
     b.keys(cx, "shift-cmd-k");
-    assert_eq!(b.tab_count(), 1);
+    assert!(b.tab_count() == 1 && b.active_tab().url.is_empty());
+    let toasts = b.toasts();
+    assert_eq!(toasts[0].message, "Cleared 1 Tab");
+    assert_eq!(toasts[0].action.as_deref(), Some("undoClearTabs"));
     b.toast_action(cx, toasts[0].id, "undoClearTabs");
-    assert!(b.tab_count() == 4 && b.toasts().is_empty());
+    assert!(b.tab_count() == 1 && b.active_tab().url == kept && b.toasts().is_empty());
 
     let b = H::open(cx);
     b.new_tab(cx, "https://github.com/a");
