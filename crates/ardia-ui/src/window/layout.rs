@@ -2,7 +2,7 @@ mod traffic_lights;
 
 use crate::content::held_viewport::HeldPageSpans;
 use crate::window::caption_buttons::WindowFrame;
-use ardia_state::model::EffectiveLayout;
+use ardia_state::model::{EffectiveLayout, SidebarSide};
 use ardia_theme::layout::{PageFrame, lights, sidebar, tab_strip, toolbar};
 
 pub use ardia_theme::layout::DEFAULT_WINDOW_CORNER_RADIUS as WINDOW_CORNER_RADIUS;
@@ -102,18 +102,19 @@ impl ChromeLayout {
         )
     }
 
-    pub(crate) fn reserve_side_panel_room(&mut self, room: f32) {
-        self.reserve_side_panel_room_beside(room, room);
-    }
-
-    fn reserve_side_panel_room_beside(&mut self, room: f32, undocked_room: f32) {
-        let narrowed = (self.card.w - room).max(0.0);
-        if let Some(corner) = self.caption_corner.as_mut() {
-            corner[0] = (corner[0] - (self.card.w - narrowed))
-                .max(crate::window::caption_buttons::corner_floor());
+    pub(crate) fn reserve_side_panel_room(&mut self, room: f32, side: SidebarSide) -> Option<Rect> {
+        let left = side == SidebarSide::Left;
+        self.held.reserve_side_panel(room, left);
+        let room = room.min(self.card.w).max(0.0);
+        let x = self.card.x;
+        self.card.w -= room;
+        if left {
+            self.card.x += room;
+        } else if let Some(corner) = self.caption_corner.as_mut() {
+            corner[0] = (corner[0] - room).max(crate::window::caption_buttons::corner_floor());
         }
-        self.card.w = narrowed;
-        self.held.reserve_side_panel(undocked_room);
+        let panel_x = if left { x } else { self.card.right() };
+        (room > 0.0).then(|| Rect::new(panel_x, self.card.y, room, self.card.h))
     }
 
     fn reserve_dock_room_with_side_room(
@@ -175,6 +176,7 @@ impl ChromeLayout {
         &mut self,
         dock_sizes: [f32; 4],
         side_room: f32,
+        side: SidebarSide,
     ) -> ([Option<Rect>; 4], Option<Rect>) {
         let side_room = if side_room.is_finite() {
             side_room.max(0.0)
@@ -182,12 +184,7 @@ impl ChromeLayout {
             0.0
         };
         let rails = self.reserve_dock_room_with_side_room(dock_sizes, side_room);
-        let room = side_room.clamp(0.0, self.card.w);
-        let undocked_room = side_room.clamp(0.0, self.held.undocked_width());
-        self.reserve_side_panel_room_beside(room, undocked_room);
-        let side =
-            (room > 0.0).then(|| Rect::new(self.card.right(), self.card.y, room, self.card.h));
-        (rails, side)
+        (rails, self.reserve_side_panel_room(side_room, side))
     }
 
     pub(crate) fn native_page(&self, dock_sliding: bool, panel_sliding: bool) -> Rect {
@@ -648,7 +645,7 @@ pub fn frame_drag_rects(
         ),
     );
     if has_left {
-        let left_w = layout.card.x.clamp(0.0, w);
+        let left_w = inset.min(w);
         push_strip(
             &mut out,
             "window-frame-drag-left",
@@ -737,7 +734,8 @@ mod tests {
         ] {
             let mut laid = floating_for_tests(false, 0.0);
             let stock = laid.card;
-            let (rails, side) = laid.reserve_docks_and_side_panels(sizes, 380.0);
+            let (rails, side) =
+                laid.reserve_docks_and_side_panels(sizes, 380.0, SidebarSide::Right);
             let side = side.expect("a side panel rect");
             let right = rails[1].expect("a right rail");
             assert!(!overlaps(side, right), "{side:?} {right:?}");
@@ -749,6 +747,16 @@ mod tests {
             assert!(!overlaps(side, laid.card));
             assert!((side.x - laid.card.right()).abs() < 0.01);
             assert!(side.right() <= right.x + 0.01, "{side:?} {right:?}");
+
+            let mut left = floating_for_tests(false, 0.0);
+            let corner = left.caption_corner;
+            let (_, panel) = left.reserve_docks_and_side_panels(sizes, 380.0, SidebarSide::Left);
+            let panel = panel.unwrap();
+            assert_eq!(panel.x, laid.card.x);
+            assert_eq!(left.page().x, panel.x + 380.0);
+            assert!(!overlaps(panel, left.page()));
+            assert_eq!(left.caption_corner, corner);
+            assert_eq!(left.native_page(false, true), laid.native_page(false, true));
         }
     }
 
@@ -757,7 +765,8 @@ mod tests {
         let mut laid = floating_for_tests(false, 0.0);
         laid.card.w = 600.0;
         let stock = laid.card;
-        let (rails, side) = laid.reserve_docks_and_side_panels([0.0, 320.0, 0.0, 0.0], 380.0);
+        let (rails, side) =
+            laid.reserve_docks_and_side_panels([0.0, 320.0, 0.0, 0.0], 380.0, SidebarSide::Right);
         let side = side.expect("side panel keeps its full room");
         let right = rails[1].expect("right dock fits into remaining room");
         assert!((side.w - 380.0).abs() < 0.01, "{side:?}");
@@ -774,7 +783,11 @@ mod tests {
 
         let mut tighter = floating_for_tests(false, 0.0);
         tighter.card.w = 360.0;
-        let (rails, side) = tighter.reserve_docks_and_side_panels([240.0, 320.0, 0.0, 0.0], 380.0);
+        let (rails, side) = tighter.reserve_docks_and_side_panels(
+            [240.0, 320.0, 0.0, 0.0],
+            380.0,
+            SidebarSide::Right,
+        );
         assert!(rails[0].is_none() && rails[1].is_none(), "{rails:?}");
         let side = side.expect("side panel takes the remaining card");
         assert!((side.w - 360.0).abs() < 0.01, "{side:?}");
@@ -1171,7 +1184,8 @@ mod tests {
                 parameters.trailing = trailing;
                 let frame = |dock| {
                     let mut layout = chrome_layout(LayoutInput { dock, ..parameters });
-                    layout.reserve_side_panel_room(extension_room + plugin_room);
+                    layout
+                        .reserve_side_panel_room(extension_room + plugin_room, SidebarSide::Right);
                     layout
                 };
                 let undocked = frame(0.0).page();
@@ -1222,6 +1236,7 @@ mod tests {
                             laid.reserve_docks_and_side_panels(
                                 [rails[0], rails[1], 0.0, 0.0],
                                 extension_room + plugin_room,
+                                SidebarSide::Right,
                             );
                             laid
                         };
@@ -1271,7 +1286,11 @@ mod tests {
                         };
                         let frame = |dock, room| {
                             let mut l = chrome_layout(LayoutInput { dock, ..base });
-                            l.reserve_docks_and_side_panels([l_rail, r_rail, 0., 0.], room);
+                            l.reserve_docks_and_side_panels(
+                                [l_rail, r_rail, 0., 0.],
+                                room,
+                                SidebarSide::Right,
+                            );
                             l
                         };
                         let unp = frame(1.0, 0.0).page();
@@ -1305,7 +1324,7 @@ mod tests {
             docked.trailing = trailing;
             let mut layout = chrome_layout(docked);
             let side_panel = Rect::new(layout.card.right() - 320.0, 12.0, 320.0, 925.0);
-            layout.reserve_side_panel_room(332.0);
+            layout.reserve_side_panel_room(332.0, SidebarSide::Right);
             let strips = frame_drag_rects(&layout, false, false);
             assert_eq!(strips.len(), 3);
             for strip in &strips {

@@ -587,7 +587,7 @@ fn the_extension_popup_fallback_clears_the_plate_where_it_is_finally_drawn() {
     for (window, panel) in [(1280.0, 0.0), (1280.0, 1270.0)] {
         let mut layout = bare_layout(window);
         if panel > 0.0 {
-            layout.reserve_side_panel_room(panel);
+            layout.reserve_side_panel_room(panel, ardia_state::model::SidebarSide::Right);
         }
         let case = format!("{desktop}, side panel {panel} pt");
         let plate = page_corner_plate(&layout).unwrap_or_else(|| panic!("{case}: a plate"));

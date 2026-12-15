@@ -5602,20 +5602,21 @@ impl BrowserWindowView {
         } else {
             crate::window::dock_rails::plan(&browser.docks, private)
         };
-        if stock_shown && !dock_plans.is_empty() {
+        let panel_side = state.settings.extension_side_panel_side;
+        let panel_rect = if stock_shown && !dock_plans.is_empty() {
             crate::window::dock_rails::reserve(
                 &mut dock_plans,
                 &browser.docks,
                 &mut layout,
                 extension_room,
-            );
+                panel_side,
+            )
         } else {
-            layout.reserve_side_panel_room(extension_room);
-        }
+            layout.reserve_side_panel_room(extension_room, panel_side)
+        };
         let active_id = state
             .active_tab(self.window_id.as_str())
             .map(|tab| tab.id.clone());
-        let panel_card = layout.card;
         let dock_holds = self.dock_holds_page(now);
         let held_page = self.prepare_held_page(
             &mut layout,
@@ -6461,11 +6462,11 @@ impl BrowserWindowView {
                     .with_priority(3),
                 )
             })
-            .when_some(side_panel, |this, panel| {
+            .when_some(side_panel.zip(panel_rect), |this, (panel, rect)| {
                 this.child(crate::popovers::side_panel::side_panel(
                     &chrome,
                     &panel,
-                    panel_card,
+                    rect,
                     side_panel_body,
                     panel_motion.appear,
                 ))

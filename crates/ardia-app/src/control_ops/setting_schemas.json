@@ -1093,6 +1093,19 @@
   "synced": true
  },
  {
+  "key": "extensionSidePanelSide",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "left",
+    "right"
+   ]
+  },
+  "default": "right",
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "extensionSidePanelWidth",
   "schema": {
    "type": "number",

@@ -228,11 +228,13 @@ impl HeldPageSpans {
     pub(crate) fn new(card: Rect, uw: f32) -> Self {
         Self([(0.0, uw), (card.x, card.w), (0.0, uw)])
     }
-    pub(crate) fn undocked_width(self) -> f32 {
-        self.0[0].1
-    }
-    pub(crate) fn reserve_side_panel(&mut self, room: f32) {
-        self.0[0].1 = (self.0[0].1 - room).max(0.0);
+    pub(crate) fn reserve_side_panel(&mut self, room: f32, left: bool) {
+        let (x, width) = &mut self.0[0];
+        let room = room.min(*width);
+        if left {
+            *x += room;
+        }
+        *width -= room;
     }
     pub(crate) fn reserve_docks(&mut self, side: f32, clamp: impl Fn(f32) -> [f32; 2]) {
         for (i, res) in [side, 0.0, 0.0].into_iter().enumerate() {

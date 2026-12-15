@@ -44,6 +44,7 @@
   "profiles.cards": ["payment", "debit card", "forms", "save and fill credit cards", "credit cards"],
   "profiles.savedCards": ["edit card", "add card", "payment", "credit card", "debit card"],
   "profiles.extensions": ["add ons", "plugins", "installed", "extensions", "install extension", "url", "add from a link", "developer mode", "load unpacked extension"],
+  "profiles.extensionSidePanelSide": ["extension", "side panel", "left", "right", "move"],
   "profiles.webStore": ["install extension", "chrome web store"],
   "profiles.exportBookmarks": ["backup", "html", "netscape", "bookmarks.html", "save bookmarks", "transfer"],
   "profiles.clearBrowsingData": ["clear history", "cookies", "cache", "delete data"],

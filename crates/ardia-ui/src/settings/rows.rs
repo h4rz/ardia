@@ -855,6 +855,9 @@ pub const ROWS: &[Row] = &[
     row("profiles.extensions", Profiles, "Extensions", "Installed extensions", Control::Custom(C::InstalledExtensions))
         .says("From the Chrome Web Store. Each profile has its own.")
         .keys("add ons plugins installed extensions install extension url add from a link developer mode load unpacked extension"),
+    row("profiles.extensionSidePanelSide", Profiles, "Extensions", "Side panel position", Segmented("extensionSidePanelSide", SIDEBAR_SIDES))
+        .says("Choose where extensions open their side panels.")
+        .keys("extension side panel left right move"),
     row("profiles.webStore", Profiles, "Extensions", "Get extensions", Button("Open Web Store", Act::ProfileUrl("https://chromewebstore.google.com")))
         .says("Add to Ardia installs into this profile.")
         .keys("install extension chrome web store"),

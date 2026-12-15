@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use ardia_state::docks::{DockEdge, DockOp, Docks};
+use ardia_state::model::SidebarSide;
 use ardia_state::{Action, WindowId};
 use gpui::{
     AnyElement, App, Context, DragMoveEvent, FontWeight, IntoElement, ParentElement, Render,
@@ -83,12 +84,13 @@ pub fn reserve(
     docks: &Docks,
     layout: &mut ChromeLayout,
     side_room: f32,
+    side: SidebarSide,
 ) -> Option<Rect> {
     let mut sizes = [0.0; 4];
     for plan in plans.iter() {
         sizes[edge_slot(plan.edge)] = docks.rail(plan.edge).size_or(plan.edge) as f32;
     }
-    let (rects, side) = layout.reserve_docks_and_side_panels(sizes, side_room);
+    let (rects, side) = layout.reserve_docks_and_side_panels(sizes, side_room, side);
     for plan in plans.iter_mut() {
         plan.rect = rects[edge_slot(plan.edge)];
     }

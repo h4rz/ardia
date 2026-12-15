@@ -118,6 +118,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("loadProfilesWhenOpened", "must be true or false"),
     ("unloadProfilesAfter", "must be never, 5m, 15m, 1h or 2h"),
     ("keepActiveSites", "must be a list of strings"),
+    ("extensionSidePanelSide", "must be left or right"),
     ("extensionSidePanelWidth", "must be a number above 0"),
     ("showFullUrl", "must be true or false"),
     ("showBookmarks", "must be true or false"),

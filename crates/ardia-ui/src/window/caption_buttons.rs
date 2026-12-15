@@ -2636,7 +2636,7 @@ mod tests {
         for kind in [EffectiveLayout::Sidebar, EffectiveLayout::ArcSidebar] {
             let mut layout = hidden_layout(kind, 0.0, 0.0, true);
             let panel_room = 320.0;
-            layout.reserve_side_panel_room(panel_room);
+            layout.reserve_side_panel_room(panel_room, ardia_state::model::SidebarSide::Right);
             let corner = layout.caption_corner.expect("a corner");
             assert_eq!(corner[0], layout.card.right(), "{kind:?}");
             let count = captions(Platform::Windows, false, WindowFrame::OWN).len();
@@ -2759,7 +2759,7 @@ mod tests {
                     width: 500.0,
                     ..input_of(kind)
                 });
-            layout.reserve_side_panel_room(600.0);
+            layout.reserve_side_panel_room(600.0, ardia_state::model::SidebarSide::Right);
             let corner = layout.caption_corner.expect("a corner");
             let first = corner_first(corner, CAPTION_COUNT);
             let close_right = first[0] + (CAPTION_COUNT - 1) as f32 * PITCH + BUTTON / 2.0;
