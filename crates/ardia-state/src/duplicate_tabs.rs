@@ -156,6 +156,51 @@ mod tests {
     }
 
     #[test]
+    fn opening_links_keep_slashes_in_query_values() {
+        let (store, _, ids) = store_with(&["https://a.test/page?next=/folder/"]);
+        let state = store.snapshot();
+        let tab = &state.tabs[&ids[0]];
+        assert!(tab.matches_open_link("https://a.test/page?next=/folder/#top"));
+        assert!(!tab.matches_open_link("https://a.test/page?next=/folder"));
+    }
+
+    #[test]
+    fn opening_links_survive_close_and_reopen_without_restarting_the_timer() {
+        let url = "https://a.test/artifact";
+        let (store, window, ids) = store_with(&[url]);
+        let at = store.snapshot().tabs[&ids[0]].created_at;
+        store
+            .dispatch_at(
+                Action::UpdatePage {
+                    tab: ids[0].clone(),
+                    update: PageUpdate {
+                        url: Some(format!("{url}?sk=42")),
+                        ..Default::default()
+                    },
+                },
+                at + 100,
+            )
+            .unwrap();
+        store
+            .dispatch(Action::CloseTabs {
+                tabs: ids,
+                last_closes_window: false,
+            })
+            .unwrap();
+        let reopened = store
+            .dispatch(Action::ReopenClosed {
+                window: Some(window),
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        let state = store.snapshot();
+        let tab = &state.tabs[&reopened];
+        assert!(tab.matches_open_link(url));
+        assert!(tab.live.opening_started_at.is_none());
+    }
+
+    #[test]
     fn only_a_fresh_query_addition_without_another_history_entry_matches_the_opening_link() {
         const OPEN: &str = "https://a.test/artifact/1";
         const LANDED: &str = "https://a.test/artifact/1?sk=one";

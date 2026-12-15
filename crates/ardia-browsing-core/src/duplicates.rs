@@ -7,6 +7,9 @@ pub fn same_page_key(url: &str) -> &str {
         Some((page, _)) => page,
         None => url,
     };
+    if page.contains('?') {
+        return page;
+    }
     page.strip_suffix('/').unwrap_or(page)
 }
 

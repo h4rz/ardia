@@ -1,3 +1,7 @@
+mod snapshot;
+
+pub use snapshot::TabSnapshot;
+
 use crate::ids::{ContainerId, ProfileId, TabId, WindowId};
 use crate::json::{self, Fields};
 use crate::macros::string_enum;
@@ -390,28 +394,6 @@ impl Tab {
         }
     }
 
-    pub fn apply_snapshot(&mut self, snapshot: TabSnapshot, now: Millis) {
-        self.url = snapshot.url;
-        self.title = snapshot.title;
-        self.favicon = snapshot.favicon;
-        self.pin = snapshot.pin;
-        self.muted = snapshot.muted;
-        self.zoom = snapshot.zoom;
-        self.custom_title = snapshot.custom_title;
-        self.custom_icon = snapshot.custom_icon;
-        self.pinned_url = snapshot.pinned_url;
-        self.engine = snapshot.engine;
-        self.tile_letters = snapshot.tile_letters;
-        self.reopen_at_pinned_url = snapshot.reopen_at_pinned_url;
-        self.profile_id = snapshot.profile_id;
-        self.container_id = snapshot.container_id;
-        if let Some(last) = snapshot.last_active_at {
-            self.last_active_at = last;
-            self.restored_at = Some(now);
-        }
-        self.extra = snapshot.extra;
-    }
-
     pub fn is_pinned(&self) -> bool {
         self.pin.is_some()
     }
@@ -515,27 +497,6 @@ impl Tab {
         }
     }
 
-    pub fn snapshot(&self) -> TabSnapshot {
-        TabSnapshot {
-            url: self.url.clone(),
-            title: self.title.clone(),
-            favicon: self.favicon.clone(),
-            pin: self.pin.clone(),
-            muted: self.muted,
-            zoom: self.zoom,
-            custom_title: self.custom_title.clone(),
-            custom_icon: self.custom_icon.clone(),
-            pinned_url: self.pinned_url.clone(),
-            engine: self.engine,
-            tile_letters: self.tile_letters.clone(),
-            reopen_at_pinned_url: self.reopen_at_pinned_url,
-            profile_id: self.profile_id.clone(),
-            container_id: self.container_id.clone(),
-            last_active_at: Some(self.last_active_at),
-            extra: Fields::new(),
-        }
-    }
-
     pub fn row_is_valid(row: &Value) -> bool {
         let Some(fields) = row.as_object() else {
             return false;
@@ -544,73 +505,6 @@ impl Tab {
             && json::own_id(fields.get("windowId"))
             && json::own_id(fields.get("profileId"))
             && json::string(fields.get("url"))
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TabSnapshot {
-    #[serde(deserialize_with = "url_from_disk")]
-    pub url: String,
-    #[serde(default, deserialize_with = "json::lenient")]
-    pub title: String,
-    #[serde(default, deserialize_with = "json::lenient")]
-    pub favicon: Option<String>,
-    #[serde(default, deserialize_with = "pin_from_disk")]
-    pub pin: Option<TabPin>,
-    #[serde(default, deserialize_with = "json::lenient")]
-    pub muted: bool,
-    #[serde(
-        default = "one",
-        deserialize_with = "zoom",
-        serialize_with = "json::serialize_f64"
-    )]
-    pub zoom: f64,
-    #[serde(default, deserialize_with = "json::lenient")]
-    pub custom_title: Option<String>,
-    #[serde(default, deserialize_with = "json::lenient")]
-    pub custom_icon: Option<String>,
-    #[serde(default, deserialize_with = "pinned_url_from_disk")]
-    pub pinned_url: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient_option"
-    )]
-    pub engine: Option<PageEngine>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
-    pub tile_letters: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
-    pub reopen_at_pinned_url: Option<bool>,
-    pub profile_id: ProfileId,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient_option"
-    )]
-    pub container_id: Option<ContainerId>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::option_millis"
-    )]
-    pub last_active_at: Option<Millis>,
-    #[serde(flatten)]
-    pub extra: Fields,
-}
-
-impl TabSnapshot {
-    pub fn row_is_valid(row: &Value) -> bool {
-        row.as_object()
-            .is_some_and(|f| json::string(f.get("url")) && json::string(f.get("profileId")))
     }
 }
 

@@ -146,7 +146,8 @@ pub fn front_incognito(state: &BrowserState) -> Option<FrontIncognito> {
 pub(crate) struct LinkTab {
     pub tab: TabId,
     pub window: WindowId,
-    pub anchor: Option<(TabId, String)>,
+    pub page: TabId,
+    pub anchor: Option<String>,
 }
 
 pub(crate) fn existing_tab(
@@ -218,8 +219,9 @@ pub(crate) fn existing_tab(
     let anchor = url
         .fragment()
         .filter(|fragment| !fragment.is_empty() && *fragment != old)
-        .map(|fragment| (page.id.clone(), format!("{base}#{fragment}")));
+        .map(|fragment| format!("{base}#{fragment}"));
     Some(LinkTab {
+        page: page.id.clone(),
         tab: tab.id.clone(),
         window: tab.window_id.clone(),
         anchor,
@@ -643,7 +645,8 @@ mod tests {
         let local = existing_tab(&s, &second, &profile, &link, None, None, None).unwrap();
         assert_eq!(local.window, second);
         assert_ne!(local.tab, tab);
-        let (page, input) = local.anchor.unwrap();
+        let page = local.page;
+        let input = local.anchor.unwrap();
         assert_eq!(page, tab);
         assert_eq!(input, format!("{url}?sk=42#intro"));
         act(&mut s, Action::ActivateTab { tab: local.tab });
