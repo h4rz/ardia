@@ -512,6 +512,7 @@ impl ExtensionInstallView {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SidePanelView {
+    pub opened: u64,
     pub extension_id: String,
     pub title: String,
     pub icon: Option<Arc<Image>>,

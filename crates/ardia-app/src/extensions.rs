@@ -643,6 +643,7 @@ pub struct SidePanelCard {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SidePanelEntry {
+    pub opened: u64,
     pub extension_id: String,
     pub engine_tab: Option<EngineTabId>,
     pub tab: Option<TabId>,
@@ -1781,12 +1782,24 @@ impl AppCoordinator {
     }
 
     fn open_side_panel(&self, window: &WindowId, page: Option<TabId>, extension_id: &str) {
-        let reopening = self
-            .bridge
-            .lock()
-            .side_panels
-            .get(window)
-            .is_none_or(|panel| panel.extension_id != extension_id);
+        let (reopening, opened) = {
+            let mut bridge = self.bridge.lock();
+            let entry = bridge.side_panels.get(window);
+            let reopening = entry.is_none_or(|panel| panel.extension_id != extension_id);
+            let visible = entry.filter(|panel| {
+                !panel.hidden
+                    && page
+                        .as_ref()
+                        .is_none_or(|tab| !panel.closed_tabs.contains(tab))
+            });
+            let opened = if let Some(panel) = visible {
+                panel.opened
+            } else {
+                bridge.side_panel_opens = bridge.side_panel_opens.wrapping_add(1);
+                bridge.side_panel_opens
+            };
+            (reopening, opened)
+        };
         if reopening {
             self.shut_side_panel(window);
             self.bridge.lock().side_panels.insert(
@@ -1798,10 +1811,11 @@ impl AppCoordinator {
                 },
             );
         }
-        if let Some(tab) = &page
-            && let Some(entry) = self.bridge.lock().side_panels.get_mut(window)
-        {
-            entry.closed_tabs.remove(tab);
+        if let Some(entry) = self.bridge.lock().side_panels.get_mut(window) {
+            entry.opened = opened;
+            if let Some(tab) = &page {
+                entry.closed_tabs.remove(tab);
+            }
         }
         self.sync_side_panel_on(window, page);
     }
@@ -2111,6 +2125,7 @@ impl AppCoordinator {
             .unwrap_or_else(|| "Extension".to_owned());
         let view = entry.engine_tab.and_then(|tab| self.side_panel_handle(tab));
         Some(ardia_ui::host_data::SidePanelView {
+            opened: entry.opened,
             extension_id: entry.extension_id,
             title,
             icon: item.and_then(|item| item.icon.clone()),

@@ -294,6 +294,7 @@ mod tests {
 
     fn view(id: &str) -> SidePanelView {
         SidePanelView {
+            opened: 1,
             extension_id: id.into(),
             title: "Panel".into(),
             icon: None,

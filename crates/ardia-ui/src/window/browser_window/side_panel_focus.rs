@@ -11,29 +11,34 @@ pub(super) const SLOT: &str = "extension-side-panel";
 
 #[derive(Default)]
 pub(super) struct SidePanelKeys {
-    previous: Option<(Option<TabId>, bool)>,
+    page: Option<TabId>,
+    opened: Option<u64>,
     pending: Option<String>,
-    keyed: Option<(NativeViewHandle, FocusHandle)>,
+    held: Option<FocusHandle>,
 }
 
 impl BrowserWindowView {
     pub(super) fn hand_keys_to_side_panel(
         &mut self,
         motion: &Shown,
+        page_full: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let page = self.page_focus_target().map(|tab| tab.id.clone());
         let panel = motion.panel.as_ref().filter(|_| motion.current);
         let state = &mut self.side_panel_keys;
-        let same_page = state
-            .previous
-            .as_ref()
-            .is_some_and(|(last, _)| *last == page);
-        let previous = state.previous.replace((page, panel.is_some()));
-        let Some(panel) = panel else {
+        let same_page = state.page == page;
+        state.page = page;
+        let opened = panel.map_or(state.opened.unwrap_or_default(), |panel| panel.opened);
+        let fresh = state
+            .opened
+            .replace(opened)
+            .is_some_and(|last| last != opened);
+        let held = state.held.take();
+        let Some(panel) = panel.filter(|_| !page_full) else {
             state.pending = None;
-            if let Some((_, keys)) = state.keyed.take()
+            if let Some(keys) = held
                 && (keys.is_focused(window)
                     || window
                         .focused(cx)
@@ -43,21 +48,20 @@ impl BrowserWindowView {
             }
             return;
         };
-        if state
-            .keyed
-            .as_ref()
-            .is_some_and(|(view, _)| Some(*view) != panel.view)
-        {
-            state.keyed = None;
+        let slot = TabId::new(SLOT);
+        if self.popup_natives.focused_slot(window, cx) == Some((slot.clone(), false)) {
+            state.held = window.focused(cx);
+            state.pending = None;
+            return;
         }
-        if same_page && matches!(previous, Some((_, false))) {
+        let transfer = held.is_some_and(|keys| keys.is_focused(window));
+        if same_page && (fresh || transfer) {
             state.pending = Some(panel.extension_id.clone());
         }
         if !same_page || state.pending.as_ref() != Some(&panel.extension_id) {
             state.pending = None;
             return;
         }
-        let slot = TabId::new(SLOT);
         if motion.moving || !self.popup_natives.shows_page(&slot, panel.view) {
             return;
         }
@@ -68,10 +72,10 @@ impl BrowserWindowView {
         state.pending = None;
         if !window.is_window_active() {
             count("extension_side_panel_focus_left_inactive");
-        } else if self.chrome_free_for_page(window, cx) {
+        } else if transfer || self.chrome_free_for_page(window, cx) {
             window.focus(&keys, cx);
             count("extension_side_panels_focused");
-            self.side_panel_keys.keyed = Some((view, keys.clone()));
+            self.side_panel_keys.held = Some(keys.clone());
             self.focus_engine_side_panel(view, keys, window);
         } else {
             count("extension_side_panel_focus_left_with_chrome");
@@ -91,11 +95,11 @@ impl BrowserWindowView {
                 if host.side_panel(&owner).and_then(|panel| panel.view) != Some(view) {
                     count("extension_side_panel_focus_dropped_for_replaced");
                 } else if !window.is_window_active() {
-                    count("extension_side_panel_focus_left_inactive");
+                    count("extension_side_panel_focus_dropped_inactive");
                 } else if keys.is_focused(window) {
                     host.extension_command(ExtensionCommand::FocusSidePanel(owner, view.token()));
                 } else {
-                    count("extension_side_panel_focus_left_with_chrome");
+                    count("extension_side_panel_focus_dropped_for_chrome");
                 }
             });
             window.refresh();

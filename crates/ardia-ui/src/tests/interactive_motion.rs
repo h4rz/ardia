@@ -939,6 +939,7 @@ fn set_win(b: &Browser, w: Option<f32>, sc: Option<f32>, cx: &mut TestAppContext
 
 pub(crate) fn set_side_panel_open(b: &Browser, open: bool) {
     let view = open.then(|| crate::host_data::SidePanelView {
+        opened: 1,
         extension_id: "reading-notes".into(),
         title: "Reading Notes".into(),
         icon: None,

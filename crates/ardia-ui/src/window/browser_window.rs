@@ -5793,7 +5793,7 @@ impl BrowserWindowView {
                     div().size_full().child(view).into_any_element()
                 })
         };
-        self.hand_keys_to_side_panel(&panel_motion, window, cx);
+        self.hand_keys_to_side_panel(&panel_motion, page_full, window, cx);
         let active = state.active_tab(self.window_id.as_str()).cloned();
         let host = Arc::clone(&self.host);
         let native_menu = if self.host.native_menus()

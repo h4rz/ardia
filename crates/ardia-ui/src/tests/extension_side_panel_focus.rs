@@ -1,11 +1,11 @@
 use std::time::Duration;
 
-use ardia_state::TabId;
+use ardia_state::{Action, TabId};
 use gpui::TestAppContext;
 
 use super::support::{
     Browser, SteppedClock, activate, advance_frames, handle_of, outlast_page_focus_wait,
-    page_holds_focus,
+    page_holds_focus, retry_frames,
 };
 use crate::host_data::SidePanelView;
 use crate::mock::HostCall;
@@ -15,6 +15,7 @@ fn show(browser: &Browser, cx: &mut TestAppContext, panel: Option<(&str, usize)>
     browser.host.set_side_panel(
         browser.window.clone(),
         panel.map(|(id, raw)| SidePanelView {
+            opened: 1,
             extension_id: id.into(),
             title: id.into(),
             icon: None,
@@ -71,9 +72,7 @@ fn a_side_panel_takes_focus_once_and_returns_it_on_close(cx: &mut TestAppContext
     assert_one_request(&browser);
 }
 
-#[gpui::test]
-fn switching_side_panels_leaves_focus_on_the_page(cx: &mut TestAppContext) {
-    let _clock = SteppedClock::start();
+fn switch_panel_from_page(cx: &mut TestAppContext) -> (Browser, TabId) {
     let (browser, tab) = open_panel(cx);
     browser
         .handle
@@ -83,6 +82,54 @@ fn switching_side_panels_leaves_focus_on_the_page(cx: &mut TestAppContext) {
     assert!(page_holds_focus(&browser, cx, &tab));
 
     show(&browser, cx, Some(("second", 0x5200)));
+    (browser, tab)
+}
+
+#[gpui::test]
+fn switching_side_panels_leaves_focus_on_the_page(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, tab) = switch_panel_from_page(cx);
+    assert!(page_holds_focus(&browser, cx, &tab));
+    assert_one_request(&browser);
+}
+
+#[gpui::test]
+fn returning_to_a_tab_with_a_kept_panel_leaves_focus_on_the_page(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, tab) = open_panel(cx);
+    let other = browser.new_tab(cx, "https://second.example/");
+    browser
+        .host
+        .set_native_views(other, Some(handle_of(0x4200)), None);
+    show(&browser, cx, None);
+    browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+    browser.redraw(cx);
+    advance_frames(&browser, cx, retry_frames());
+    assert!(page_holds_focus(&browser, cx, &tab));
+
+    show(&browser, cx, Some(("first", 0x5100)));
+    assert!(page_holds_focus(&browser, cx, &tab));
+    assert_one_request(&browser);
+}
+
+#[gpui::test]
+fn closing_a_manually_focused_panel_returns_focus_to_the_page(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, tab) = switch_panel_from_page(cx);
+    assert!(page_holds_focus(&browser, cx, &tab));
+    browser
+        .handle
+        .update(cx, |view, window, cx| {
+            assert!(
+                view.popup_natives
+                    .focus(&TabId::new("extension-side-panel"), window, cx)
+            );
+        })
+        .expect("the window is open");
+    browser.redraw(cx);
+    assert!(!page_holds_focus(&browser, cx, &tab));
+
+    show(&browser, cx, None);
     assert!(page_holds_focus(&browser, cx, &tab));
     assert_one_request(&browser);
 }
