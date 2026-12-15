@@ -4,9 +4,9 @@ use std::time::{Duration, Instant};
 use ardia_engine::EngineTabId;
 use ardia_state::actions::Action;
 use ardia_state::actions::PageUpdate;
-use ardia_state::settings::{NewTabLinksOpenIn, PeekModifier};
+use ardia_state::settings::{NewTabLinksOpenIn, PeekModifier, SwitchToExistingTab};
 use ardia_state::windows::WindowKind;
-use ardia_state::{BrowserState, TabId, WindowId};
+use ardia_state::{BrowserState, ContainerId, TabId, WindowId};
 use ardia_telemetry::Consent;
 use ardia_ui::{HostCommand, UiHost};
 
@@ -37,6 +37,7 @@ impl AppCoordinator {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkRoute {
     Tab,
+    TryExisting,
     Peek,
     LittleArdia,
     InPlace,
@@ -90,16 +91,24 @@ pub fn route(
     if source.window_id != w.id || !web(url) {
         return LinkRoute::Tab;
     }
+    let plain = disposition == "foreground_tab" && keys == Some(0);
     if w.kind == WindowKind::LittleArdia {
-        let plain = disposition == "foreground_tab" && keys == Some(0);
         return if plain && state.settings.little_ardia_opens_new_tab_links {
             LinkRoute::InPlace
         } else {
             LinkRoute::Tab
         };
     }
-    if w.kind != WindowKind::Main || source.live.peek {
+    if !w.kind.shows_sidebar() || source.live.peek {
         return LinkRoute::Tab;
+    }
+    let tab_route = if plain && state.settings.switch_to_existing_tab != SwitchToExistingTab::Off {
+        LinkRoute::TryExisting
+    } else {
+        LinkRoute::Tab
+    };
+    if w.kind == WindowKind::Incognito {
+        return tab_route;
     }
     match disposition {
         "window" => {
@@ -110,7 +119,7 @@ pub fn route(
                 LinkRoute::Tab
             }
         }
-        "foreground_tab" if keys == Some(0) => {
+        _ if plain => {
             if crate::peek_links::peeks_other_sites(state, &source.id)
                 && leaves_site(url, &source.url)
             {
@@ -119,7 +128,7 @@ pub fn route(
             match state.settings.new_tab_links_open_in {
                 NewTabLinksOpenIn::Peek => LinkRoute::Peek,
                 NewTabLinksOpenIn::LittleArdia => LinkRoute::LittleArdia,
-                NewTabLinksOpenIn::Tab => LinkRoute::Tab,
+                NewTabLinksOpenIn::Tab => tab_route,
             }
         }
         _ => LinkRoute::Tab,
@@ -131,7 +140,7 @@ impl AppCoordinator {
         &self,
         engine_tab: EngineTabId,
         window: &WindowId,
-        opener: Option<&TabId>,
+        opener: Option<(&TabId, Option<&ContainerId>)>,
         disposition: &str,
         url: &str,
         rewrite: Option<&str>,
@@ -143,11 +152,38 @@ impl AppCoordinator {
             crate::peek_links::peek_test_hooks(),
         )
         .filter(|_| self.opened_by_click(engine_tab, disposition));
-        let Some(opener) = opener else {
+        let Some((opener, container)) = opener else {
             return false;
         };
         match route(&state, window, Some(opener), url, disposition, keys) {
             LinkRoute::Tab => false,
+            LinkRoute::TryExisting => {
+                let Some(source) = state.tab(opener.as_str()) else {
+                    return false;
+                };
+                if !self.switch_to_existing_tab(
+                    window.as_str(),
+                    source.profile_id.as_str(),
+                    rewrite.unwrap_or(url),
+                    container,
+                    None,
+                ) {
+                    return false;
+                }
+                crate::peek_links::spend_mouse_up();
+                self.bridge.lock().closing_tabs.insert(engine_tab);
+                if let Some(engine) = self.engine()
+                    && let Err(problem) = engine.close_now(engine_tab)
+                    && !problem.is_gone()
+                {
+                    self.bridge.lock().closing_tabs.remove(&engine_tab);
+                    log::warn!(
+                        "{engine_tab} couldn't close after switching to an existing tab: {problem}"
+                    );
+                    return false;
+                }
+                true
+            }
             LinkRoute::Peek => {
                 let opened = self.store().dispatch(Action::OpenPeek {
                     window: window.clone(),
@@ -338,6 +374,8 @@ mod tests {
             )
         };
         assert_eq!(go(&state, Some(0)), LinkRoute::Peek);
+        setting(&mut state, &ids, "switchToExistingTab", "everywhere");
+        assert_eq!(go(&state, Some(0)), LinkRoute::Peek);
         assert_eq!(
             go(&state, Some(KEY_SHIFT | crate::peek_links::KEY_COMMAND)),
             LinkRoute::Tab
@@ -346,7 +384,15 @@ mod tests {
         setting(&mut state, &ids, "newTabLinksOpenIn", "littleArdia");
         assert_eq!(go(&state, Some(0)), LinkRoute::LittleArdia);
         setting(&mut state, &ids, "newTabLinksOpenIn", "tab");
+        setting(&mut state, &ids, "switchToExistingTab", "off");
         assert_eq!(go(&state, Some(0)), LinkRoute::Tab);
+        setting(&mut state, &ids, "switchToExistingTab", "sameWindow");
+        assert_eq!(go(&state, Some(0)), LinkRoute::TryExisting);
+        assert_eq!(
+            go(&state, Some(crate::peek_links::KEY_COMMAND)),
+            LinkRoute::Tab
+        );
+        assert_eq!(go(&state, None), LinkRoute::Tab);
         assert_eq!(
             route(
                 &state,
@@ -369,6 +415,33 @@ mod tests {
             ),
             LinkRoute::Tab
         );
+    }
+
+    #[test]
+    fn only_plain_foreground_links_try_to_reuse_a_private_tab() {
+        let (mut state, ids, window, tab) = browser(WindowKind::Incognito);
+        let go = |s: &BrowserState, disposition, keys| {
+            route(
+                s,
+                &window,
+                Some(&tab),
+                "https://b.example/",
+                disposition,
+                keys,
+            )
+        };
+        assert_eq!(go(&state, "foreground_tab", Some(0)), LinkRoute::Tab);
+        setting(&mut state, &ids, "switchToExistingTab", "everywhere");
+        assert_eq!(
+            go(&state, "foreground_tab", Some(0)),
+            LinkRoute::TryExisting
+        );
+        assert_eq!(
+            go(&state, "foreground_tab", Some(KEY_SHIFT)),
+            LinkRoute::Tab
+        );
+        assert_eq!(go(&state, "background_tab", Some(0)), LinkRoute::Tab);
+        assert_eq!(go(&state, "popup", Some(0)), LinkRoute::Tab);
     }
 
     #[test]

@@ -1,9 +1,56 @@
 use ardia_browsing_core::duplicates::{DuplicateCandidate, duplicate_ids};
 
 use crate::TabId;
+use crate::actions::PageUpdate;
+use crate::model::Millis;
 use crate::state::BrowserState;
+use crate::tabs::Tab;
 
 pub use ardia_browsing_core::duplicates::same_page_key;
+
+const OPENING_QUERY_WINDOW_MS: Millis = 10_000;
+
+fn added_query(original: &str, landed: &str) -> bool {
+    !original.contains(['?', '#'])
+        && !landed.contains('#')
+        && landed
+            .split_once('?')
+            .is_some_and(|(path, query)| !query.is_empty() && same_page_key(path) == original)
+}
+
+impl Tab {
+    pub fn matches_open_link(&self, url: &str) -> bool {
+        let key = same_page_key(url);
+        let current = same_page_key(self.live.navigation.as_deref().unwrap_or(&self.url));
+        current == key
+            || (self.live.can_match_opening_url
+                && self
+                    .page
+                    .navigation()
+                    .is_some_and(|nav| same_page_key(nav) == key)
+                && added_query(key, current))
+    }
+
+    pub(crate) fn note_link_navigation(&mut self, update: &PageUpdate, now: Millis) {
+        if !self.live.can_match_opening_url {
+            return;
+        }
+        if update.can_go_back == Some(true) || update.requested.is_some() {
+            self.live.can_match_opening_url = false;
+            return;
+        }
+        let Some(next) = update.url.as_deref().filter(|url| *url != self.url) else {
+            return;
+        };
+        let old = same_page_key(&self.url);
+        let next = same_page_key(next);
+        if old != next {
+            self.live.can_match_opening_url = (0..=OPENING_QUERY_WINDOW_MS)
+                .contains(&now.saturating_sub(self.created_at))
+                && added_query(old, next);
+        }
+    }
+}
 
 pub fn duplicate_tab_ids(state: &BrowserState, window: &str) -> Vec<TabId> {
     let tabs = state.view_tabs(window, None);
@@ -71,6 +118,46 @@ mod tests {
             ids.push(outcome.tab.expect("a new tab"));
         }
         (store, window, ids)
+    }
+
+    #[test]
+    fn only_a_fresh_query_addition_without_another_history_entry_matches_the_opening_link() {
+        const OPEN: &str = "https://a.test/artifact/1";
+        const LANDED: &str = "https://a.test/artifact/1?sk=one";
+        let (store, _, ids) = store_with(&[OPEN, OPEN, OPEN, OPEN, OPEN, OPEN, LANDED]);
+        let update = |i: usize, url: &str, elapsed, back| {
+            let tab = &ids[i];
+            let at = store.snapshot().tabs[tab].created_at + elapsed;
+            store
+                .dispatch_at(
+                    Action::UpdatePage {
+                        tab: tab.clone(),
+                        update: PageUpdate {
+                            url: Some(url.into()),
+                            can_go_back: Some(back),
+                            ..Default::default()
+                        },
+                    },
+                    at,
+                )
+                .unwrap();
+        };
+        let matches = |i: usize, url: &str| store.snapshot().tabs[&ids[i]].matches_open_link(url);
+        update(0, LANDED, 100, false);
+        assert!(matches(0, OPEN));
+        assert!(matches(0, LANDED));
+        assert!(!matches(0, "https://a.test/artifact/1?sk=two"));
+        update(0, "https://a.test/artifact/1?sk=two", 200, false);
+        assert!(!matches(0, OPEN));
+        update(1, LANDED, OPENING_QUERY_WINDOW_MS + 1, false);
+        update(2, LANDED, 100, true);
+        update(3, "https://b.test/artifact/1?sk=one", 100, false);
+        update(4, "https://a.test/artifact/2?sk=one", 100, false);
+        update(5, "https://a.test/elsewhere", 100, false);
+        update(5, LANDED, 200, false);
+        for i in 1..=6 {
+            assert!(!matches(i, OPEN), "tab {i}");
+        }
     }
 
     #[test]

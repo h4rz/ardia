@@ -38,6 +38,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "peekModifier",
     "peekLinksToOtherSites",
     "newTabLinksOpenIn",
+    "switchToExistingTab",
     "popupsOpenAsTabs",
     "peekButtons",
     "splitLinkModifier",

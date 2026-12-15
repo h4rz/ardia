@@ -86,6 +86,7 @@ pub struct TabLive {
     pub navigation: Option<String>,
     pub discarded: bool,
     pub opened_by_page: bool,
+    pub can_match_opening_url: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

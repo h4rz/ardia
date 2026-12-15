@@ -545,6 +545,11 @@ const NEW_TAB_LINKS: Options = &[
     ("peek", "Peek"),
     ("littleArdia", "Little Ardia"),
 ];
+const SWITCH_TO_EXISTING_TAB: Options = &[
+    ("off", "Off"),
+    ("sameWindow", "In this window"),
+    ("everywhere", "In all windows"),
+];
 const PEEK_BUTTONS: Options = &[
     ("top", "In the title bar"),
     ("left", "On the left"),
@@ -989,6 +994,9 @@ pub const ROWS: &[Row] = &[
     row("tabs.newTabLinksOpenIn", Tabs, "Links", "Links that would open a new tab", Popup("newTabLinksOpenIn", NEW_TAB_LINKS))
         .explains("When you click a link that would open a new tab.")
         .keys("peek new tab target blank links preview open links open new-tab links in"),
+    row("tabs.switchToExistingTab", Tabs, "Links", "Switch to existing tabs", Popup("switchToExistingTab", SWITCH_TO_EXISTING_TAB))
+        .explains("When a link is already open in this profile, switch to its tab instead of opening a duplicate.")
+        .keys("duplicate tabs duplicates dedupe reuse tab already open links from other apps same window all windows"),
     row("tabs.popupsOpenAsTabs", Tabs, "Links", "Open pop-ups as tabs", Toggle("popupsOpenAsTabs"))
         .explains("Pop-up windows from pages open as tabs instead.")
         .keys("popup pop-up pop up window.open new window outlook sign in oauth as tab links"),

@@ -74,6 +74,7 @@ impl Tx<'_> {
                     .unwrap_or_default();
                 if !tab.url.is_empty() {
                     tab.page = TabPage::loaded_at(&tab.url);
+                    tab.live.can_match_opening_url = true;
                 }
             }
         }
@@ -662,6 +663,7 @@ impl Tx<'_> {
         let switching = crate::engines::typed_navigation_engine(self.s, &tab, &url)
             != crate::engines::tab_engine(self.s, id.as_str());
         if let Some(t) = self.tab_mut(id) {
+            t.live.can_match_opening_url = t.url.is_empty();
             if t.url.is_empty() {
                 t.url = url.clone();
             }
@@ -754,7 +756,9 @@ impl Tx<'_> {
         } else {
             Topics::LIVE
         };
+        let now = self.now;
         self.edit_tab(id, topics, !persisted && !restore_taken, |t| {
+            t.note_link_navigation(&update, now);
             if restore_taken {
                 t.page.wake = None;
             }

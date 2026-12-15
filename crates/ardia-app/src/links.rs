@@ -140,7 +140,7 @@ pub fn front_incognito(state: &BrowserState) -> Option<FrontIncognito> {
         })
 }
 
-fn is_web_link(url: &str) -> bool {
+pub(crate) fn is_web_link(url: &str) -> bool {
     let head = url.get(..8).unwrap_or(url).to_ascii_lowercase();
     head.starts_with("http://") || head.starts_with("https://")
 }
@@ -1068,6 +1068,138 @@ mod tests {
 
         fn tabs_in_main_windows() -> SettingsPatch {
             SettingsPatch::new().set("openLinksInLittleArdia", false)
+        }
+
+        #[test]
+        fn incoming_links_switch_only_in_the_chosen_scope() {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            for (mode, reuse_here, reuse_elsewhere) in [
+                ("off", false, false),
+                ("sameWindow", true, false),
+                ("everywhere", true, true),
+            ] {
+                let app = app(tabs_in_main_windows()
+                    .set("shareTabsAcrossWindows", false)
+                    .set("switchToExistingTab", mode));
+                let url = "https://docs.test/page";
+                app.open_url(url);
+                settle(&app);
+                let state = app.store().snapshot();
+                let original = state.tabs.values().find(|t| t.url == url).unwrap();
+                app.open_url("https://docs.test/page?other");
+                settle(&app);
+                let before = urls(&app).len();
+                app.open_url("https://docs.test/page/#heading");
+                settle(&app);
+                assert_eq!(
+                    urls(&app).len(),
+                    before + usize::from(!reuse_here),
+                    "{mode}"
+                );
+                if reuse_here {
+                    let current = app.store().snapshot();
+                    assert_eq!(
+                        current.active_tab(original.window_id.as_str()).unwrap().id,
+                        original.id
+                    );
+                }
+                let other = app
+                    .dispatch_action(Action::OpenWindow {
+                        kind: WindowKind::Main,
+                        profile: Some(original.profile_id.clone()),
+                        url: Some("https://other.test/".into()),
+                        frame: None,
+                    })
+                    .unwrap()
+                    .window
+                    .unwrap();
+                settle(&app);
+                app.take_effects();
+                let before = urls(&app).len();
+                app.open_url(url);
+                settle(&app);
+                let expected = if reuse_elsewhere {
+                    &original.window_id
+                } else {
+                    &other
+                };
+                assert_eq!(
+                    urls(&app).len(),
+                    before + usize::from(!reuse_elsewhere),
+                    "{mode}"
+                );
+                assert_eq!(app.store().snapshot().focus_order.first(), Some(expected));
+                assert!(app.take_effects().iter().any(|effect| matches!(effect, ShellEffect::FocusWindow { window } if window == expected)));
+            }
+        }
+
+        #[test]
+        fn incoming_links_reuse_pinned_rows_but_skip_top_apps_and_other_profiles() {
+            use ardia_state::model::TabPin;
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let app = app(tabs_in_main_windows().set("switchToExistingTab", "everywhere"));
+            let url = "https://design.test/proposal";
+            app.open_url(url);
+            settle(&app);
+            let state = app.store().snapshot();
+            let tab = state.tabs.values().find(|tab| tab.url == url).unwrap();
+            let pin = |pin| {
+                app.dispatch_action(Action::SetPin {
+                    tab: tab.id.clone(),
+                    pin: Some(pin),
+                })
+                .unwrap();
+                settle(&app);
+            };
+            pin(TabPin::Row);
+            app.open_url("https://notes.test/");
+            settle(&app);
+            let count = urls(&app).len();
+            app.open_url(url);
+            settle(&app);
+            assert_eq!(urls(&app).len(), count);
+            assert_eq!(
+                app.store()
+                    .snapshot()
+                    .active_tab(tab.window_id.as_str())
+                    .unwrap()
+                    .id,
+                tab.id
+            );
+            pin(TabPin::TILE);
+            app.open_url(url);
+            settle(&app);
+            assert_eq!(urls(&app).len(), count + 1);
+            app.dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap();
+            let work = app
+                .store()
+                .snapshot()
+                .profiles
+                .values()
+                .find(|p| p.name == "Work")
+                .unwrap()
+                .id
+                .clone();
+            app.dispatch_action(Action::SwitchProfile {
+                window: tab.window_id.clone(),
+                profile: work.clone(),
+            })
+            .unwrap();
+            settle(&app);
+            app.open_url(url);
+            settle(&app);
+            assert!(
+                app.store()
+                    .snapshot()
+                    .tabs
+                    .values()
+                    .any(|t| t.profile_id == work && t.url == url)
+            );
         }
 
         #[test]
