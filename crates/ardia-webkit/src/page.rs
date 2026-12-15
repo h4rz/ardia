@@ -255,33 +255,22 @@ pub fn popup_blocked(disposition: Disposition, user_initiated: bool) -> bool {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct PageTheme {
-    pub color: String,
-    pub sampled: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
 pub enum PageNote {
     Icons(Vec<String>),
-    Theme(Option<PageTheme>),
+    Theme(Option<String>),
 }
 
-fn page_theme(data: &serde_json::Value) -> Option<PageTheme> {
+fn page_theme(data: &serde_json::Value) -> Option<String> {
     let color = data.get("color")?.as_str()?;
-    let sampled = match data.get("source")?.as_str()? {
-        "meta" => false,
-        "header" | "background" => true,
-        _ => return None,
-    };
+    if !matches!(data.get("source")?.as_str()?, "header" | "background") {
+        return None;
+    }
     let digits = color.strip_prefix('#')?;
     let hex = digits.len() == 6
         && digits
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b));
-    hex.then(|| PageTheme {
-        color: color.to_owned(),
-        sampled,
-    })
+    hex.then(|| color.to_owned())
 }
 
 pub fn page_message(value: &serde_json::Value) -> Option<PageNote> {
@@ -993,16 +982,12 @@ mod mac {
             }
         }
 
-        fn note_theme(&self, theme: Option<PageTheme>) {
+        fn note_theme(&self, theme: Option<String>) {
             let theme = theme.filter(|_| !self.ivars().error_document.get());
-            if theme.as_ref().is_some_and(|theme| theme.sampled)
-                && !self.ivars().sampled_tint_counted.replace(true)
-            {
+            if theme.is_some() && !self.ivars().sampled_tint_counted.replace(true) {
                 crate::telemetry::note_webkit_count("sampledTint");
             }
-            self.ivars()
-                .reported_theme
-                .replace(theme.map(|theme| theme.color));
+            self.ivars().reported_theme.replace(theme);
             self.queue_navigation();
         }
 
@@ -4049,19 +4034,32 @@ mod tests {
     }
 
     #[test]
-    fn webkit_theme_script_wraps_the_page_sampler() {
+    fn webkit_theme_script_samples_the_band_like_chromium_tabs() {
         let script = THEME_SCRIPT.as_deref().expect("page theme sampler");
-        assert!(script.contains("send(\"theme\""));
-        assert!(!crate::services::WORLD_SCRIPT.contains("send(\"theme\""));
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("theme.js");
-        std::fs::write(&path, script).expect("script");
-        let status = std::process::Command::new("node")
-            .arg("--check")
-            .arg(path)
-            .status()
-            .expect("node checks the theme script");
-        assert!(status.success());
+        std::fs::write(
+            &path,
+            format!(
+                "(function (post) {{ window.webkit = {{ messageHandlers: {{ ardia: {{ postMessage: (text) => {{ const m = JSON.parse(text); post(m.kind, JSON.stringify(m.data)); }} }} }} }};\n{script}\nreturn () => {{}}; }})"
+            ),
+        )
+        .expect("script");
+        let harness = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ardia-engine/tests/page_script.test.mjs");
+        let output = std::process::Command::new("node")
+            .args(["--test", "--test-reporter=tap", "--test-name-pattern"])
+            .arg("ignores the page's theme-color, as Dia 1.60 does")
+            .arg(harness)
+            .env("PAGE_SCRIPT_PATH", &path)
+            .output()
+            .expect("node runs the page script harness");
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && report.contains("# pass 1") && report.contains("# fail 0"),
+            "{report}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[test]
@@ -4100,26 +4098,14 @@ mod tests {
         assert_eq!(note(r#"{"kind":"other"}"#), None);
         assert_eq!(
             note(r##"{"kind":"theme","data":{"color":"#1A2B3C","source":"header"}}"##),
-            Some(PageNote::Theme(Some(PageTheme {
-                color: "#1A2B3C".to_owned(),
-                sampled: true
-            })))
-        );
-        assert_eq!(
-            note(r##"{"kind":"theme","data":{"color":"#FFFFFF","source":"meta"}}"##),
-            Some(PageNote::Theme(Some(PageTheme {
-                color: "#FFFFFF".to_owned(),
-                sampled: false
-            })))
+            Some(PageNote::Theme(Some("#1A2B3C".to_owned())))
         );
         assert_eq!(
             note(r##"{"kind":"theme","data":{"color":"#1E5A3C","source":"background"}}"##),
-            Some(PageNote::Theme(Some(PageTheme {
-                color: "#1E5A3C".to_owned(),
-                sampled: true
-            })))
+            Some(PageNote::Theme(Some("#1E5A3C".to_owned())))
         );
         for bad in [
+            r##"{"kind":"theme","data":{"color":"#FFFFFF","source":"meta"}}"##,
             r##"{"kind":"theme","data":{"color":"red","source":"header"}}"##,
             r##"{"kind":"theme","data":{"color":"#1a2b3c","source":"header"}}"##,
             r##"{"kind":"theme","data":{"color":"#1A2B3C","source":"page"}}"##,
