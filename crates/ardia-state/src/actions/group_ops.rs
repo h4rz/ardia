@@ -416,21 +416,10 @@ impl Tx<'_> {
     }
 
     fn close_or_delete_group(&mut self, group: &GroupId, deleted: bool) -> Result<(), ActionError> {
-        let mut g = self
-            .s
-            .groups
-            .get(group)
+        let g = groups::close_target(&self.s.groups, group)
+            .and_then(|id| self.s.groups.get(&id))
             .cloned()
             .ok_or_else(|| ActionError::NoGroup(group.to_string()))?;
-        let mut walked: HashSet<GroupId> = HashSet::from([g.id.clone()]);
-        while let Some(parent) = g
-            .parent_id
-            .as_ref()
-            .and_then(|p| self.s.groups.get(p))
-            .filter(|p| p.tab_ids.len() == g.tab_ids.len() && walked.insert(p.id.clone()))
-        {
-            g = Arc::clone(parent);
-        }
         let (open_tabs, tabs): (Vec<TabId>, Vec<TabSnapshot>) = g
             .tab_ids
             .iter()

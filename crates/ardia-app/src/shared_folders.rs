@@ -2643,9 +2643,10 @@ thread_local! {
 
 pub fn removed_group(action: &Action, s: &BrowserState) -> Option<GroupId> {
     let group = match action {
-        Action::Ungroup { group }
-        | Action::CloseGroup { group }
-        | Action::DeleteGroup { group } => group.clone(),
+        Action::Ungroup { group } => group.clone(),
+        Action::CloseGroup { group } | Action::DeleteGroup { group } => {
+            ardia_state::groups::close_target(&s.groups, group)?
+        }
         Action::UpdateGroup { group, patch } if patch.pinned == Some(false) => group.clone(),
         Action::MoveGroupToWindow { group, .. } | Action::MoveGroupToProfile { group, .. } => {
             group.clone()
@@ -3301,6 +3302,35 @@ mod guard_tests {
         mac.pump();
         assert!(mac.has_group(), "Cancel keeps the group");
         assert!(mac.bound(), "Cancel keeps the folder");
+        mac.app.begin_shutdown();
+    }
+
+    #[test]
+    fn closing_the_only_subfolder_asks_before_removing_the_shared_group() {
+        let (mac, _) = mac("guard-nested", false);
+        mac.pump_until(|mac| mac.bound());
+        let child = mac
+            .app
+            .dispatch_action(Action::CreateGroup {
+                tabs: mac.members.clone(),
+                name: "Links".into(),
+            })
+            .unwrap()
+            .group
+            .unwrap();
+
+        script(false);
+        let close = Action::CloseGroup { group: child };
+        mac.app.dispatch_action(close.clone()).unwrap();
+        mac.pump();
+        assert_eq!(asked(), 1);
+        assert!(mac.has_group());
+        assert!(mac.bound());
+
+        script(true);
+        mac.app.dispatch_action(close).unwrap();
+        mac.pump_until(|mac| !mac.has_group() && !mac.bound());
+        assert_eq!(asked(), 1);
         mac.app.begin_shutdown();
     }
 

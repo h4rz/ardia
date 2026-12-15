@@ -413,6 +413,20 @@ pub fn root(groups: &Groups, id: &str) -> Option<GroupId> {
         .or_else(|| groups.contains_key(id).then(|| GroupId::new(id)))
 }
 
+pub fn close_target(groups: &Groups, id: &GroupId) -> Option<GroupId> {
+    let mut group = groups.get(id)?;
+    let mut visited = HashSet::from([&group.id]);
+    while let Some(parent) = group
+        .parent_id
+        .as_ref()
+        .and_then(|p| groups.get(p))
+        .filter(|p| p.tab_ids.len() == group.tab_ids.len() && visited.insert(&p.id))
+    {
+        group = parent;
+    }
+    Some(group.id.clone())
+}
+
 pub fn descendants(groups: &Groups, id: &str) -> Vec<GroupId> {
     let mut children: HashMap<&str, Vec<&GroupId>> = HashMap::new();
     for group in groups.values() {
