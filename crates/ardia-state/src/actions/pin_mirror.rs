@@ -912,14 +912,15 @@ impl Tx<'_> {
                         .clone()
                         .filter(|u| !u.is_empty())
                         .or_else(|| tile.then(|| src.url.clone()))
-                        .filter(|u| !u.is_empty());
+                        .filter(|u| !u.is_empty())
+                        .or_else(|| super::pin_homes::pin_home_of(&t, true));
                     if let Some(home) = pinned_url.as_deref()
                         && t.pinned_url != pinned_url
                     {
                         self.update_pane_origin_url(&t.id, home);
                     }
                     let target = if tile {
-                        Some(pin_home(src).to_owned())
+                        pinned_url.clone()
                     } else {
                         src.pinned_url
                             .as_deref()
