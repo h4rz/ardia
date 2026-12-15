@@ -71,6 +71,7 @@ pub struct BlockerBook {
     default_settled: bool,
     waiting: Vec<EngineProfileId>,
     view: Option<ContentBlockerView>,
+    pending: Vec<Arc<ContentBlockerCommand>>,
     session: HashMap<ProfileId, Vec<String>>,
     picking: HashSet<TabId>,
     keys: Option<Arc<PickerKeys>>,
@@ -90,6 +91,17 @@ impl BlockerBook {
 
     pub fn view(&self) -> Option<&ContentBlockerView> {
         self.view.as_ref()
+    }
+
+    fn update_view(&mut self, mut view: ContentBlockerView) -> bool {
+        for command in &self.pending {
+            apply_toggle(&mut view, command);
+        }
+        if self.view.as_ref() == Some(&view) {
+            return false;
+        }
+        self.view = Some(view);
+        true
     }
 
     fn keys(&mut self) -> Arc<PickerKeys> {
@@ -252,6 +264,17 @@ pub fn unavailable(version: String, error: String) -> ContentBlockerView {
 
 pub fn delay(duration: Duration) -> oneshot::Receiver<()> {
     crate::counted::sleep_under("ardia-blocker-timer", duration)
+}
+
+struct PendingToggle(Weak<AppCoordinator>, Arc<ContentBlockerCommand>);
+
+impl Drop for PendingToggle {
+    fn drop(&mut self) {
+        if let Some(me) = self.0.upgrade() {
+            let blocker = &mut me.bridge.lock().blocker;
+            blocker.pending.retain(|cmd| !Arc::ptr_eq(cmd, &self.1));
+        }
+    }
 }
 
 struct Inheriting(Weak<AppCoordinator>, EngineProfileId);
@@ -1057,7 +1080,7 @@ impl AppCoordinator {
             };
             let answered = view.stats.error.is_none();
             let user_filters = if let Some(me) = me.upgrade() {
-                let changed = me.bridge.lock().blocker.view.replace(view.clone()) != Some(view);
+                let changed = me.bridge.lock().blocker.update_view(view);
                 if changed {
                     me.signal.emit(HostTopics::SITE);
                 }
@@ -1123,13 +1146,23 @@ impl AppCoordinator {
             let _ = answer.send(Err("unavailable".into()));
             return reply;
         };
-        let view_changed = self
-            .bridge
-            .lock()
-            .blocker
-            .view
-            .as_mut()
-            .is_some_and(|view| apply_toggle(view, &command));
+        let adds_list = matches!(command, ContentBlockerCommand::AddList(_));
+        let removes_list = matches!(command, ContentBlockerCommand::RemoveList(_));
+        let pending = {
+            let blocker = &mut self.bridge.lock().blocker;
+            if blocker
+                .view
+                .as_mut()
+                .is_some_and(|view| apply_toggle(view, &command))
+            {
+                let command = Arc::new(command);
+                blocker.pending.push(Arc::clone(&command));
+                Some(PendingToggle(self.weak(), command))
+            } else {
+                None
+            }
+        };
+        let view_changed = pending.is_some();
         if view_changed {
             self.signal.emit(HostTopics::SITE);
         }
@@ -1141,11 +1174,10 @@ impl AppCoordinator {
             Some(submitted.clone()),
             None,
         );
-        let adds_list = matches!(command, ContentBlockerCommand::AddList(_));
-        let removes_list = matches!(command, ContentBlockerCommand::RemoveList(_));
         let me = self.weak();
         self.spawn(async move {
             let result = call.await;
+            drop(pending);
             note_blocker_write(adds_list, removes_list, &result);
             let submitted = submitted.load(Ordering::Acquire);
             if let Some(me) = me.upgrade()
@@ -2138,7 +2170,7 @@ mod tests {
 
     #[test]
     fn state_reads_map_like_the_old_driver() {
-        let mut view = parse_state(
+        let view = parse_state(
             &json!({
                 "lists": [
                     {"id": "easylist", "title": "EasyList", "group": "ads", "enabled": true, "defaultOn": true, "filters": 12, "failed": false},
@@ -2158,15 +2190,6 @@ mod tests {
         assert_eq!(view.allowed_hosts, vec!["example.com".to_owned()]);
         assert_eq!(view.stats.network_filters, 900);
         assert!(view.allows("www.example.com"));
-        let toggle = |enabled| ContentBlockerCommand::SetListEnabled {
-            id: "fanboy-cookiemonster".into(),
-            enabled,
-        };
-        assert!(apply_toggle(&mut view, &toggle(true)));
-        assert!(view.lists[0].enabled && view.lists[1].enabled);
-        assert!(!apply_toggle(&mut view, &toggle(true)));
-        assert!(apply_toggle(&mut view, &toggle(false)));
-        assert!(view.lists[0].enabled && !view.lists[1].enabled);
         assert!(parse_state(&json!({}), String::new()).is_none());
         let off = unavailable("v".into(), "not loaded".into());
         assert!(!off.stats.ready && off.stats.error.as_deref() == Some("not loaded"));

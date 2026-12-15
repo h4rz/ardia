@@ -75,6 +75,52 @@ fn the_blocker_reads_state_through_its_hidden_extension_page() {
 }
 
 #[test]
+fn a_filter_list_toggle_survives_a_refresh_started_before_the_click() {
+    use ardia_app::content_blocker::scripts;
+    use ardia_engine::mock_gate::HeldKind;
+
+    let (engine, app, _extension) = harness();
+    app.refresh_content_blocker();
+    pump_until(&app, |app| app.content_blocker_view().is_some());
+    let enabled = || app.content_blocker_view().expect("blocker state").lists[0].enabled;
+    assert!(enabled());
+
+    let gate = engine.gate();
+    let wait_for_reply = || {
+        pump_until(&app, |app| {
+            app.poll_parked();
+            !gate.held().is_empty()
+        });
+    };
+    gate.hold(
+        |kind| matches!(kind, HeldKind::Evaluate { code, .. } if code.contains(scripts::STATE)),
+    );
+    app.refresh_content_blocker();
+    wait_for_reply();
+    let write = app.content_blocker_command(ContentBlockerCommand::SetListEnabled {
+        id: "easylist".into(),
+        enabled: false,
+    });
+    assert!(!enabled());
+
+    let set_list = scripts::script_with(scripts::SET_LIST, &[json!("easylist"), json!(false)]);
+    gate.hold(
+        move |kind| matches!(kind, HeldKind::Evaluate { code, .. } if code.contains(&set_list)),
+    );
+    assert_eq!(gate.release_all(), 1);
+    wait_for_reply();
+    assert!(!enabled());
+
+    gate.stop_holding();
+    assert_eq!(gate.release_all(), 1);
+    pump_until(&app, |app| {
+        app.poll_parked();
+        enabled()
+    });
+    assert!(settle(&app, write).is_ok());
+}
+
+#[test]
 fn allowing_a_site_writes_the_whitelist_and_refreshes_the_state() {
     let (_engine, app, _extension) = harness();
     let asked = app.content_blocker_command(ContentBlockerCommand::SetAllowed {
