@@ -155,7 +155,8 @@ pub(crate) fn open_url_for(
 fn tab_after(
     host: &Arc<dyn UiHost>,
     window: &WindowId,
-    link: &Link,
+    url: &str,
+    container: Option<ContainerId>,
     background: bool,
     after: Option<&TabId>,
 ) -> Option<TabId> {
@@ -168,8 +169,8 @@ fn tab_after(
     host.dispatch(Action::NewTab {
         window: window.clone(),
         tab: NewTab {
-            url: Some(link.url.clone()),
-            container: container_for(&state, window, &link.id),
+            url: Some(url.to_owned()),
+            container,
             background,
             index,
             ..NewTab::default()
@@ -194,8 +195,16 @@ pub fn open_links(
     let Some(first) = links.next() else {
         return Vec::new();
     };
-    let (private, profile) = window_facts(&host.store().snapshot(), window);
-    let (target, mut after) = if mode != OpenAll::Tabs || profile.is_none() {
+    let state = host.store().snapshot();
+    let (private, profile) = window_facts(&state, window);
+    let existing = mode == OpenAll::Tabs && profile.is_some();
+    let (target, mut after) = if existing {
+        let container = container_for(&state, window, &first.id);
+        (
+            window.clone(),
+            tab_after(host, window, &first.url, container, false, None),
+        )
+    } else {
         let incognito = mode == OpenAll::Incognito || private;
         let kind = if incognito {
             WindowKind::Incognito
@@ -217,12 +226,15 @@ pub fn open_links(
             .active_tab(created.as_str())
             .map(|t| t.id.clone());
         (created, active)
-    } else {
-        (window.clone(), tab_after(host, window, first, false, None))
     };
     let mut made: Vec<TabId> = after.iter().cloned().collect();
     for link in links {
-        if let Some(tab) = tab_after(host, &target, link, true, after.as_ref()) {
+        let container = if existing {
+            container_for(&state, window, &link.id)
+        } else {
+            None
+        };
+        if let Some(tab) = tab_after(host, &target, &link.url, container, true, after.as_ref()) {
             made.push(tab.clone());
             after = Some(tab);
         }

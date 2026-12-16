@@ -2079,20 +2079,11 @@ pub fn run_command(
                 return;
             };
             let state = ctx.host.store().snapshot();
-            let url = ctx.tree().and_then(|tree| match tree.get(id) {
-                Some(BookmarkNode::Url { url, .. }) => Some(url.clone()),
-                _ => None,
-            });
-            let active = state.active_tab(ctx.window.as_str()).map(|t| t.id.clone());
-            if let (Some(url), Some(tab)) = (url, active) {
-                if is_bookmarklet(&url) {
-                    ctx.host.send(HostCommand::RunBookmarklet(tab, url));
-                } else if keeps_pinned_page(&state, &ctx.window, OpenMode::Current) {
-                    open_beside_pinned_tab(&ctx.host, &ctx.window, &url);
-                } else {
-                    ctx.host
-                        .send(HostCommand::Navigate(ctx.window.clone(), tab, url));
-                }
+            if state.active_tab(ctx.window.as_str()).is_some()
+                && let Some(tree) = state.bookmarks_of(&ctx.profile)
+                && let Some(BookmarkNode::Url { id, url, .. }) = tree.get(id)
+            {
+                ctx.open(id, url, OpenMode::Current);
             }
         }
         Command::AddBookmarkToFolder => {

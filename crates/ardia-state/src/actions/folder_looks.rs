@@ -15,33 +15,48 @@ impl BrowserState {
         profile: &ProfileId,
         bookmark: &BookmarkId,
     ) -> BookmarkContainer {
-        let Some(Value::Object(rows)) = self.persisted.extra.get(BOOKMARK_CONTAINERS) else {
-            return BookmarkContainer::Default;
-        };
-        let Some(tree) = self.bookmarks_of(profile) else {
-            return BookmarkContainer::Default;
-        };
-        let mut node = tree.get(bookmark.as_str());
-        for _ in 0..=MAX_BOOKMARK_DEPTH {
-            let Some(current) = node else { break };
+        self.resolve_bookmark_container(profile, bookmark, MAX_BOOKMARK_DEPTH)
+            .unwrap_or(BookmarkContainer::Default)
+    }
+
+    pub fn own_bookmark_container(
+        &self,
+        profile: &ProfileId,
+        bookmark: &BookmarkId,
+    ) -> Option<BookmarkContainer> {
+        self.resolve_bookmark_container(profile, bookmark, 0)
+    }
+
+    fn resolve_bookmark_container(
+        &self,
+        profile: &ProfileId,
+        bookmark: &BookmarkId,
+        max_depth: usize,
+    ) -> Option<BookmarkContainer> {
+        let rows = self.persisted.extra.get(BOOKMARK_CONTAINERS)?.as_object()?;
+        let tree = self.bookmarks_of(profile)?;
+        let mut current = tree.get(bookmark.as_str())?;
+        let owner = self.profiles.get(profile);
+        for _ in 0..=max_depth {
             if let Some(row) = rows.get(current.id().as_str())
                 && row.get("engine").and_then(Value::as_str) == Some(tree.engine_profile.as_str())
-                && let Some(id) = row.get("container").and_then(Value::as_str)
+                && let Some(container) = row.get("container")
             {
-                let id = ContainerId::new(id);
-                return if self
-                    .profiles
-                    .get(profile)
-                    .is_some_and(|p| p.container(&id).is_some())
-                {
-                    BookmarkContainer::In(id)
-                } else {
-                    BookmarkContainer::Missing(id)
-                };
+                if container.is_null() {
+                    return Some(BookmarkContainer::Default);
+                }
+                if let Some(id) = container.as_str() {
+                    let id = ContainerId::new(id);
+                    return Some(if owner.is_some_and(|p| p.container(&id).is_some()) {
+                        BookmarkContainer::In(id)
+                    } else {
+                        BookmarkContainer::Missing(id)
+                    });
+                }
             }
-            node = current.parent().and_then(|id| tree.get(id.as_str()));
+            current = tree.get(current.parent()?.as_str())?;
         }
-        BookmarkContainer::Default
+        None
     }
 
     fn folder_look_rows(&self) -> Option<&Map<String, Value>> {
@@ -101,24 +116,29 @@ impl Tx<'_> {
 
     pub(super) fn set_bookmark_container(
         &mut self,
+        profile: &ProfileId,
         bookmark: &BookmarkId,
-        container: Option<ContainerId>,
+        container: Option<Option<ContainerId>>,
     ) {
+        let Some(tree) = self
+            .s
+            .bookmarks_of(profile)
+            .filter(|tree| tree.get(bookmark.as_str()).is_some())
+        else {
+            return;
+        };
         if let Some(container) = container {
-            let Some(engine) = self.s.engine_holding(bookmark) else {
-                return;
-            };
+            let engine = &tree.engine_profile;
             let row = serde_json::json!({"container": container, "engine": engine});
             if let Some(table) = self.bookmark_table(BOOKMARK_CONTAINERS) {
                 table.insert(bookmark.to_string(), row);
             }
         } else {
-            let extra = &mut Arc::make_mut(&mut self.s.persisted).extra;
-            let Some(Value::Object(table)) = extra.get_mut(BOOKMARK_CONTAINERS) else {
+            if self.s.own_bookmark_container(profile, bookmark).is_none() {
                 return;
-            };
-            if table.remove(bookmark.as_str()).is_none() {
-                return;
+            }
+            if let Some(table) = self.bookmark_table(BOOKMARK_CONTAINERS) {
+                table.remove(bookmark.as_str());
             }
         }
         self.out.changes.note(Topics::BOOKKEEPING, false);

@@ -467,8 +467,9 @@ pub enum Action {
         mark: String,
     },
     SetBookmarkContainer {
+        profile: ProfileId,
         bookmark: BookmarkId,
-        container: Option<ContainerId>,
+        container: Option<Option<ContainerId>>,
     },
     RememberFolderLooks {
         looks: Vec<(BookmarkId, FolderLook)>,

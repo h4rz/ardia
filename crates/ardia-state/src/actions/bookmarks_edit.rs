@@ -466,6 +466,7 @@ mod tests {
         let set = |bookmark, container| {
             store
                 .dispatch(Action::SetBookmarkContainer {
+                    profile: profile.clone(),
                     bookmark,
                     container,
                 })
@@ -473,9 +474,9 @@ mod tests {
         };
         let resolve = || store.snapshot().bookmark_container(&profile, &link);
         assert_eq!(resolve(), Default);
-        set(bar(&store, &profile), Some(parent.clone()));
+        set(bar(&store, &profile), Some(Some(parent.clone())));
         assert_eq!(resolve(), In(parent.clone()));
-        set(link.clone(), Some(own.clone()));
+        set(link.clone(), Some(Some(own.clone())));
         assert_eq!(resolve(), In(own.clone()));
         store
             .dispatch(Action::DeleteContainer {
@@ -484,7 +485,17 @@ mod tests {
             })
             .unwrap();
         assert_eq!(resolve(), Missing(own));
+        set(link.clone(), Some(None));
+        assert_eq!(resolve(), Default);
+        assert_eq!(
+            store.snapshot().own_bookmark_container(&profile, &link),
+            Some(Default)
+        );
         set(link.clone(), None);
+        assert_eq!(
+            store.snapshot().own_bookmark_container(&profile, &link),
+            None
+        );
         assert_eq!(resolve(), In(parent));
     }
 

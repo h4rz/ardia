@@ -818,10 +818,11 @@ impl<'a> Tx<'a> {
                 .create_profile(&name, color, icon, Some(&id))
                 .map(|_| ()),
             Action::SetBookmarkContainer {
+                profile,
                 bookmark,
                 container,
             } => {
-                self.set_bookmark_container(&bookmark, container);
+                self.set_bookmark_container(&profile, &bookmark, container);
                 Ok(())
             }
             Action::RememberFolderLooks { looks } => {
