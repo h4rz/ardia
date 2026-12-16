@@ -7,7 +7,7 @@ UBO_REPO="imputnet/uBlock"
 UBO_VERSION="1.77.4-4"
 UBO_SHA256="f09711455a572af42c925cb38746a4c6f001472b9d95d81edd15d5601ac9fe6d"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyqQYDhKkM6NlQjOgb11DpHQHsqvK4IMPDIDhvmR47JDGOrf/UyI6+wmx9MfMuqzUBFigip+57UUr+mWoWtI4eNga1zKb8wEphTDmm0Oo0NHInSlN5t8FmUEPjJ0WVf+CiwA3ucf32OAe+1akOLtMAgHqe4jax7k/b69miKDz3gvi7lEPmP+H4XDoQ3dOSgEHyjyP4Nf7QgPPrvK2zkB+8q17T0w2bTApETDDkr45K563pxBqb7i9JmYPP+sXQEB8qDevA5BlPAYBAINFZPOO+SOPpMUguOSA/eb1mjNcfLMGwJs1Zn5ejxqT3RgceqjrN86AgpQvCVeqFtcal/LZFwIDAQAB"
-UBO_PATCH="43"
+UBO_PATCH="44"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
 installed() { [ -f "$ubo/.version" ] && [ "$(cat "$ubo/.version")" = "$stamp" ]; }
@@ -33,6 +33,11 @@ import json, os, sys
 ext, key, level = sys.argv[1], sys.argv[2], sys.argv[3]
 path = os.path.join(ext, "manifest.json")
 manifest = json.load(open(path))
+if manifest["description"] != "__MSG_extShortDesc__":
+    sys.exit("ubo.sh: manifest.json no longer describes itself as __MSG_extShortDesc__")
+messages_path = os.path.join(ext, "_locales", manifest["default_locale"], "messages.json")
+messages = json.load(open(messages_path, encoding="utf-8"))
+manifest["description"] = messages["extShortDesc"]["message"]
 manifest["key"] = key
 manifest["version_name"] = manifest["version"]
 manifest["version"] = f"{manifest['version']}.{level}"
