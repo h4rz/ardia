@@ -52,7 +52,7 @@ export function writeGpuiAccess(dataDir, client = benchClientKey()) {
   writeFileSync(join(dataDir, "air-traffic.json"), JSON.stringify({ rules: [rule], fallback: null, fallbackChosen: true }));
 }
 
-export const GPUI_PHASES = ["energy", "quick", "launch", "session", "idle", "memory", "switch", "newtab", "newwindow", "windows", "throttle", "churn", "sample", "prepare"];
+export const GPUI_PHASES = ["energy", "quick", "launch", "session", "idle", "memory", "switch", "newtab", "newwindow", "newtabkey", "navigate", "frames", "profiles", "windows", "throttle", "churn", "loading", "sample", "prepare"];
 
 export function gpuiPhaseProblems(phases) {
   const missing = [...phases].filter((p) => !GPUI_PHASES.includes(p));
@@ -109,6 +109,7 @@ export class GpuiControl {
     this.seq = 0;
     this.pending = new Map();
     this.buf = "";
+    this.events = [];
   }
   static async open(dataDir, { timeoutMs = 60_000, alive = () => true } = {}) {
     const tooLong = socketPathProblem(dataDir);
@@ -156,6 +157,11 @@ export class GpuiControl {
       } catch {
         continue;
       }
+      if (msg.id === undefined && typeof msg.event === "string") {
+        this.events.push({ event: msg.event, time: msg.time, data: msg.data, seenAt: Date.now() });
+        if (this.events.length > 4096) this.events.splice(0, this.events.length - 4096);
+        continue;
+      }
       const p = msg.id !== undefined && this.pending.get(String(msg.id));
       if (p) this.pending.delete(String(msg.id)), p(msg);
     }
@@ -174,11 +180,42 @@ export class GpuiControl {
     if (r.error || r.result === undefined) throw new Error(`${method} failed: ${r.error?.message ?? JSON.stringify(r).slice(0, 200)}`);
     return r.result;
   }
+  subscribe(events) {
+    return this.must("subscribe", { events });
+  }
+  eventsSince(name, from) {
+    return this.events.filter((e) => e.event === name && eventAt(e) >= from - 1);
+  }
   close() {
     this.s?.destroy();
     this.s = null;
   }
 }
+
+export const seedsSecondProfile = ({ quick, only }) => !!quick || only.has("quick");
+
+export const eventAt = (e) => (Number.isFinite(e.time) && e.time > 1e12 ? e.time : e.seenAt);
+
+export const SWIPE_STEPS = 12;
+export const SWIPE_STEP_MS = 8;
+
+export function swipeActions(dx, { x = 120, y = 420, steps = SWIPE_STEPS } = {}) {
+  const at = { type: "scroll", native: true, x, y };
+  const each = dx / steps;
+  return [
+    { ...at, dx: 0, dy: 0, phase: "mayBegin" },
+    { ...at, dx: each, dy: 0, phase: "began" },
+    ...Array.from({ length: steps - 1 }, () => ({ ...at, dx: each, dy: 0, phase: "changed" })),
+    { ...at, dx: 0, dy: 0, phase: "ended" },
+  ];
+}
+
+export function inputToFrame(profile) {
+  const row = profile?.frames?.main?.input_to_frame;
+  return row ? { count: row.count ?? NaN, p50: row.p50_ms ?? NaN, p90: row.p90_ms ?? NaN, p99: row.p99_ms ?? NaN, max: row.max_ms ?? NaN } : null;
+}
+
+export const liveProfiles = (rows) => new Set(rows.filter((t) => t.live).map((t) => t.profile)).size;
 
 export const gpuiOps = {
   async focusedWindow(ctl) {
@@ -201,12 +238,74 @@ export const gpuiOps = {
   async windowProfile(ctl) {
     return (await gpuiOps.focusedWindow(ctl))?.profile ?? null;
   },
-  async swipeSidebar(ctl, dx) {
-    const at = { type: "scroll", native: true, x: 120, y: 420 };
-    const actions = [{ ...at, dx: 0, dy: 0, phase: "mayBegin" }, { ...at, dx: dx / 10, phase: "began" }];
-    for (let i = 0; i < 9; i++) actions.push({ ...at, dx: dx / 10, phase: "changed" });
-    actions.push({ ...at, dx: 0, phase: "ended" });
-    await ctl.must("input", { actions });
+  async swipeSidebar(ctl, dx, { paced = false } = {}) {
+    const actions = swipeActions(dx);
+    if (!paced) return void (await ctl.must("input", { actions }));
+    for (const action of actions) {
+      await ctl.must("input", { actions: [action] });
+      await new Promise((r) => setTimeout(r, SWIPE_STEP_MS));
+    }
+  },
+  async profileIds(ctl) {
+    return (await ctl.must("profiles.list")).map((p) => p.id);
+  },
+  async switchProfile(ctl, profile) {
+    const w = await gpuiOps.focusedWindow(ctl);
+    const at = Date.now();
+    await ctl.must("windows.switchProfile", { window: w.id, profile });
+    return at;
+  },
+  async tabsShown(ctl) {
+    const w = await gpuiOps.focusedWindow(ctl);
+    return (await ctl.must("windows.get", { window: w.id })).tabsShown;
+  },
+  async showTabs(ctl, shown) {
+    const w = await gpuiOps.focusedWindow(ctl);
+    const at = Date.now();
+    await ctl.must("windows.setLayout", { window: w.id, tabsShown: shown });
+    return at;
+  },
+  async key(ctl, key) {
+    const at = Date.now();
+    const native = await ctl.call("input", { actions: [{ type: "key", key, native: true }] });
+    if (native.error) await ctl.must("input", { actions: [{ type: "key", key }] });
+    return at;
+  },
+  async type(ctl, text) {
+    for (let i = 0; i < text.length; i += 64) await ctl.must("input", { actions: [{ type: "text", text: text.slice(i, i + 64) }] });
+  },
+  async hover(ctl, points, gapMs) {
+    for (const [x, y] of points) {
+      await ctl.must("input", { actions: [{ type: "move", x, y }] });
+      await new Promise((r) => setTimeout(r, gapMs));
+    }
+  },
+  async scrollSidebar(ctl, dy, { x = 120, y = 420, steps = 60, stepMs = 8 } = {}) {
+    const at = { type: "scroll", native: true, x, y, dx: 0 };
+    const each = dy / steps;
+    for (let i = 0; i <= steps + 1; i++) {
+      const phase = i === 0 ? "began" : i <= steps ? "changed" : "ended";
+      await ctl.must("input", { actions: [{ ...at, dy: phase === "ended" ? 0 : each, phase }] });
+      await new Promise((r) => setTimeout(r, stepMs));
+    }
+  },
+  async tabRows(ctl) {
+    return ctl.must("list_tabs");
+  },
+  async activeTab(ctl) {
+    const w = await gpuiOps.focusedWindow(ctl);
+    const rows = await ctl.must("list_tabs");
+    return rows.find((t) => t.window === w.id && t.active) ?? null;
+  },
+  async loadedProfiles(ctl) {
+    return liveProfiles(await ctl.must("list_tabs"));
+  },
+  async settings(ctl, keys) {
+    const all = await ctl.must("settings.get", {});
+    return Object.fromEntries(keys.map((k) => [k, all[k] ?? null]));
+  },
+  async inputToFrame(ctl) {
+    return inputToFrame(await ctl.must("profile").catch(() => null));
   },
   async activateWhere(ctl, wanted) {
     const tab = (await gpuiOps.focusedWindow(ctl)).tabs.find((t) => wanted(t.url));

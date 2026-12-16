@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { GPUI_PHASES, GpuiControl, NEW_WINDOW_MARK, SOCKET, clientFromSignature, gpuiOps, gpuiPhaseProblems, gpuiSeedSession, isGpuiApp, readyForGpui, socketPathLimit, socketPathProblem } from "./gpui-driver.mjs";
+import { GPUI_PHASES, GpuiControl, NEW_WINDOW_MARK, SOCKET, SWIPE_STEPS, clientFromSignature, eventAt, gpuiOps, gpuiPhaseProblems, gpuiSeedSession, inputToFrame, isGpuiApp, liveProfiles, readyForGpui, seedsSecondProfile, socketPathLimit, socketPathProblem, swipeActions } from "./gpui-driver.mjs";
+import { hoverPoints } from "./frames-phase.mjs";
 import { buildSeed } from "./seed.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -28,9 +29,89 @@ test("native-bench's default phases all run against the GPUI app", () => {
 });
 
 test("a phase that still needs the JS bench channel is named before anything runs", () => {
-  const [problem] = gpuiPhaseProblems(["launch", "newtabkey", "loading"]);
-  assert.match(problem, /can't run newtabkey, loading/);
+  const [problem] = gpuiPhaseProblems(["launch", "framecounts"]);
+  assert.match(problem, /can't run framecounts/);
   assert.doesNotMatch(problem, /can't run launch/);
+});
+
+test("the frames, journeys, profiles and loading phases run against the GPUI app", () => {
+  for (const phase of ["frames", "newtabkey", "navigate", "profiles", "loading"]) assert.ok(GPUI_PHASES.includes(phase), phase);
+  assert.deepEqual(gpuiPhaseProblems(["launch", "quick"]), []);
+  assert.deepEqual(gpuiPhaseProblems(["frames", "newtabkey", "navigate"]), []);
+});
+
+test("the quick template seeds a second profile whenever the quick phase runs, with or without --quick", () => {
+  assert.equal(seedsSecondProfile({ quick: false, only: new Set(["launch", "quick"]) }), true);
+  assert.equal(seedsSecondProfile({ quick: true, only: new Set(["launch", "quick", "energy"]) }), true);
+  assert.equal(seedsSecondProfile({ quick: undefined, only: new Set(["launch", "session"]) }), false);
+  const session = gpuiSeedSession("http://x/static?id=seed", {}, { secondProfileUrl: "http://x/static?id=work" });
+  assert.deepEqual(session.profileOrder, ["default", "work"]);
+});
+
+test("a profile swipe is one trackpad gesture whose travel crosses half a 190 pt sidebar page", () => {
+  const actions = swipeActions(-300);
+  assert.deepEqual(actions.map((a) => a.phase), ["mayBegin", "began", ...Array(SWIPE_STEPS - 1).fill("changed"), "ended"]);
+  assert.ok(actions.every((a) => a.type === "scroll" && a.native === true));
+  const travel = actions.reduce((n, a) => n + a.dx, 0);
+  assert.equal(travel, -300);
+  assert.ok((Math.abs(travel) * 0.5) / 190 > 0.5);
+  assert.equal(actions.at(-1).dx, 0);
+});
+
+test("the control socket keeps event frames apart from replies, timed by the app's clock", () => {
+  const ctl = new GpuiControl("/tmp");
+  let reply = null;
+  ctl.pending.set("b1", (msg) => (reply = msg));
+  const at = Date.now();
+  ctl.onData(`${JSON.stringify({ event: "profile.switched", time: at + 40, data: { from: "default", profile: "work" } })}\n${JSON.stringify({ id: "b1", result: { ok: true } })}\n`);
+  assert.deepEqual(reply, { id: "b1", result: { ok: true } });
+  const [switched] = ctl.eventsSince("profile.switched", at);
+  assert.equal(switched.data.profile, "work");
+  assert.equal(eventAt(switched) - at, 40);
+  assert.equal(ctl.eventsSince("profile.switched", at + 100).length, 0);
+  assert.equal(eventAt({ time: 5, seenAt: 123 }), 123);
+});
+
+test("input → frame and loaded profiles read the GPUI snapshots", () => {
+  assert.deepEqual(inputToFrame({ frames: { main: { input_to_frame: { count: 9, p50_ms: 4.1, p90_ms: 7.5, p99_ms: 12, max_ms: 20 } } } }), { count: 9, p50: 4.1, p90: 7.5, p99: 12, max: 20 });
+  assert.equal(inputToFrame({ frames: {} }), null);
+  assert.equal(liveProfiles([{ profile: "default", live: true }, { profile: "default", live: true }, { profile: "work", live: false }, { profile: "p2", live: true }]), 2);
+});
+
+test("hover walks down the sidebar's rows one row apart", () => {
+  const points = hoverPoints(20);
+  assert.equal(points.length, 20);
+  assert.ok(points.every(([x]) => x === points[0][0]));
+  assert.ok(points.every(([, y], k) => !k || y > points[k - 1][1]));
+});
+
+test("profile switches and sidebar collapse go to the focused window by its id", async () => {
+  const calls = [];
+  const ctl = {
+    must: async (method, params) => {
+      calls.push([method, params]);
+      if (method === "windows") return [{ id: "w1", kind: "normal", focused: true, profile: "default", tabs: [] }];
+      if (method === "windows.get") return { tabsShown: false };
+      return {};
+    },
+  };
+  await gpuiOps.switchProfile(ctl, "work");
+  assert.deepEqual(calls.at(-1), ["windows.switchProfile", { window: "w1", profile: "work" }]);
+  await gpuiOps.showTabs(ctl, false);
+  assert.deepEqual(calls.at(-1), ["windows.setLayout", { window: "w1", tabsShown: false }]);
+  assert.equal(await gpuiOps.tabsShown(ctl), false);
+});
+
+test("a key goes through AppKit, and straight to GPUI when the native path refuses it", async () => {
+  const sent = [];
+  const ctl = {
+    call: async (method, params) => (sent.push(["call", params.actions[0]]), params.actions[0].key === "f13" ? { error: { message: "no native key code" } } : { result: {} }),
+    must: async (method, params) => (sent.push(["must", params.actions[0]]), {}),
+  };
+  await gpuiOps.key(ctl, "cmd-t");
+  assert.deepEqual(sent, [["call", { type: "key", key: "cmd-t", native: true }]]);
+  await gpuiOps.key(ctl, "f13");
+  assert.deepEqual(sent.slice(1), [["call", { type: "key", key: "f13", native: true }], ["must", { type: "key", key: "f13" }]]);
 });
 
 test("native-bench refuses a GPUI run with a JS-only phase before it prepares or launches anything", () => {
@@ -39,9 +120,9 @@ test("native-bench refuses a GPUI run with a JS-only phase before it prepares or
     const app = fakeGpuiApp(dir);
     assert.equal(isGpuiApp(app), true);
     const out = join(dir, "out");
-    const r = spawnSync(process.execPath, [join(here, "native-bench.mjs"), "--app", app, "--out", out, "--only", "launch,newtabkey"], { encoding: "utf8", timeout: 30_000 });
+    const r = spawnSync(process.execPath, [join(here, "native-bench.mjs"), "--app", app, "--out", out, "--only", "launch,framecounts"], { encoding: "utf8", timeout: 30_000 });
     assert.equal(r.status, 64, r.stderr);
-    assert.match(r.stderr, /can't run newtabkey/);
+    assert.match(r.stderr, /can't run framecounts/);
     assert.throws(() => statSync(join(out, ".tools")), /ENOENT/);
   } finally {
     rmSync(dir, { recursive: true, force: true });

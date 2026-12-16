@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { median } from "./median.mjs";
+import { gpuiOps } from "./gpui-driver.mjs";
 
 const CAP_LOG = process.env.AC_CPU_CAP_LOG;
 const capRunning = () => spawnSync("pgrep", ["-f", "scripts/agent/cpu-cap"]).status === 0;
@@ -182,6 +183,88 @@ function interactions(c) {
   ];
 }
 
+export const SIDEBAR_POINT = { x: 120, y: 420 };
+export const HOVER_ROWS = { x: 120, top: 160, step: 32 };
+
+export function hoverPoints(rows, { x, top, step } = HOVER_ROWS) {
+  return Array.from({ length: rows }, (_, k) => [x, top + k * step]);
+}
+
+export function gpuiInteractions(c) {
+  const { app, sleep, base } = c;
+  const ctl = () => app.ctl;
+  const key = (k) => gpuiOps.key(ctl(), k);
+  const win = () => gpuiOps.focusedWindow(ctl());
+  let seedTabs = null;
+  let k = 0;
+  let pending = null;
+  const settle = async () => {
+    if (pending) await pending.catch(() => {});
+    pending = null;
+  };
+  const background = (work) => {
+    const t = Date.now();
+    pending = work();
+    return t;
+  };
+  const reset = async () => {
+    await settle();
+    await key("escape").catch(() => null);
+    const w = await win();
+    seedTabs ??= new Set(w.tabs.map((t) => t.id));
+    for (const t of w.tabs) if (!seedTabs.has(t.id)) await ctl().must("close_tab", { tab: t.id }).catch(() => null);
+    const seed = w.tabs.find((t) => t.url.includes("id=seed"));
+    if (seed && !seed.active) await ctl().must("activate_tab", { tab: seed.id });
+    if (!(await gpuiOps.tabsShown(ctl()))) {
+      await gpuiOps.showTabs(ctl(), true);
+      await sleep(1500);
+    }
+  };
+  const want = async (shown) => {
+    if ((await gpuiOps.tabsShown(ctl())) !== shown) {
+      await gpuiOps.showTabs(ctl(), shown);
+      await sleep(2500);
+    }
+  };
+  let profileBefore = null;
+  const rememberProfile = async () => (profileBefore = await gpuiOps.windowProfile(ctl()));
+  const profileMoved = async () => (await gpuiOps.windowProfile(ctl())) !== profileBefore;
+  const normalWindows = async () => (await ctl().must("windows")).filter((w) => w.kind === "normal").length;
+  let windowsBefore = 0;
+  let target = null;
+  let lastWindow = null;
+  const flick = (down) => gpuiOps.scrollSidebar(ctl(), down ? -2000 : 2000, { ...SIDEBAR_POINT, steps: 60, stepMs: 8 });
+  return [
+    { name: "idle (no interaction)", window: 1500, go: async () => Date.now() },
+    { name: "new tab with the command bar (⌘T)", window: 600, before: reset, go: () => key("cmd-t"), after: async () => { await key("escape"); await sleep(900); } },
+    { name: "command bar open (⌘L)", window: 600, before: reset, go: () => key("cmd-l"), after: async () => { await key("escape"); await sleep(900); } },
+    { name: "command bar close (Esc, from ⌘L)", window: 600, before: async () => { await reset(); await key("cmd-l"); await sleep(900); }, go: () => key("escape"), after: reset },
+    { name: "tab switch", window: 500, before: reset,
+      verify: async () => (await win()).tabs.find((t) => t.active)?.id === target,
+      go: async () => {
+        const w = await win();
+        const ids = w.tabs.filter((t) => !t.pinned && !t.active && (!t.profile || t.profile === w.profile)).map((t) => t.id);
+        target = ids[(k++ * 7 + 3) % ids.length];
+        return gpuiOps.switchTo(ctl(), target);
+      } },
+    { name: "sidebar collapse", window: 800, verify: async () => !(await gpuiOps.tabsShown(ctl())), before: async () => { await reset(); await want(true); }, go: () => gpuiOps.showTabs(ctl(), false) },
+    { name: "sidebar expand", window: 800, verify: async () => !!(await gpuiOps.tabsShown(ctl())), before: async () => { await reset(); await want(false); }, go: () => gpuiOps.showTabs(ctl(), true), after: () => sleep(300) },
+    { name: "profile swipe (next profile)", window: 1200, verify: profileMoved, before: async () => { await reset(); await rememberProfile(); },
+      go: () => background(() => gpuiOps.swipeSidebar(ctl(), -300, { paced: true })), after: async () => { await settle(); await sleep(600); } },
+    { name: "profile swipe (previous profile)", window: 1200, verify: profileMoved, before: async () => { await settle(); await rememberProfile(); },
+      go: () => background(() => gpuiOps.swipeSidebar(ctl(), 300, { paced: true })), after: async () => { await settle(); await sleep(600); } },
+    { name: "sidebar scroll (200 tabs, flick down and back)", window: 2300, before: reset,
+      go: () => background(async () => { await flick(true); await flick(false); }), after: settle },
+    { name: "sidebar hover (20 rows, 60 ms apart)", window: 1500, before: reset,
+      go: () => background(() => gpuiOps.hover(ctl(), hoverPoints(20), 60)),
+      after: async () => { await settle(); await ctl().must("input", { actions: [{ type: "move", x: 900, y: 400 }] }).catch(() => null); } },
+    { name: "new window", window: 1200, verify: async () => (await normalWindows()) > windowsBefore,
+      before: async () => { await reset(); windowsBefore = await normalWindows(); },
+      go: () => { lastWindow = `fw${k++}`; return gpuiOps.openWindow(ctl(), `${base()}/static?id=${lastWindow}`); },
+      after: async () => { await sleep(1500); await gpuiOps.closeWindowOf(ctl(), `id=${lastWindow}&`).catch(() => null); await sleep(1500); } },
+  ];
+}
+
 export async function framesRun(c, side, i, { counts }) {
   const { Instance, freshDir, acperf, sleep, log, WINDOW, base, opt, toolDir } = c;
   const display = JSON.parse(acperf("display").out || "{}");
@@ -253,7 +336,7 @@ export async function framesRun(c, side, i, { counts }) {
     log(`${side.tag}frames ${i}${counts ? " (counts)" : ""}: ${info.screen} ${info.maxFPS} Hz, JS thread ${info.js ? "observed" : "NOT found"}; ${out.settled ? "quiet" : "never quiet"} after ${Math.round(out.settleMs / 1000)} s`);
     const reps = counts ? Math.min(3, +opt["frames-n"]) : +opt["frames-n"];
     const only = opt["frames-only"] ? new RegExp(opt["frames-only"], "i") : null;
-    const list = interactions({ app, key, sleep, run, W: WINDOW, probe, base, acperf }).filter((it) => !only || only.test(it.name));
+    const list = (app.gpui ? gpuiInteractions({ app, sleep, base }) : interactions({ app, key, sleep, run, W: WINDOW, probe, base, acperf })).filter((it) => !only || only.test(it.name));
     for (const it of list) {
       const rows = [];
       const taken = [];
@@ -274,7 +357,7 @@ export async function framesRun(c, side, i, { counts }) {
           const t0 = await it.go();
           await sleep(it.window + 250);
           const c1 = await counters();
-          if (it.verify && !(await run(it.verify))) {
+          if (it.verify && !(await (typeof it.verify === "function" ? it.verify() : run(it.verify)))) {
             log(`${side.tag}frames ${i} ${it.name} #${rep}: no effect (the interaction didn't do what it should); left out`);
             if (it.after) await it.after().catch(() => {});
             out.noEffect = (out.noEffect ?? 0) + 1;

@@ -103,6 +103,10 @@ export function summary(res) {
     add(QUICK_ROW_NAMES.swipeTurnP99, Q.map((r) => r.swipe?.p99), "ms", 1);
     add("quick: profile swipe → slowest main-thread turn", Q.map((r) => r.swipe?.max), "ms", 1);
     add("quick: profile swipes that switched the profile", Q.map((r) => r.swipe?.switched), "");
+    add("quick: profile swipe → profile switched (median per run)", Q.map((r) => median(r.swipe?.switchMs ?? [])), "ms", 1);
+    add("quick: profile swipe → profile switched (slowest per run)", Q.map((r) => (r.swipe?.switchMs?.length ? Math.max(...r.swipe.switchMs) : NaN)), "ms", 1);
+    add("quick: input → frame p50, main window (whole run)", Q.map((r) => r.swipe?.inputToFrame?.after?.p50), "ms", 1);
+    add("quick: input → frame p90, main window (whole run)", Q.map((r) => r.swipe?.inputToFrame?.after?.p90), "ms", 1);
     add(QUICK_ROW_NAMES.newWindow, Q.map((r) => median(r.newWindow.map((w) => w.window))), "ms");
   }
   const E = (res.energy ?? []).filter((r) => r.display && !r.display.asleep && !r.display.locked);
@@ -124,6 +128,8 @@ export function summary(res) {
     rows.push({ name, median: median(v), p75: v[Math.min(v.length - 1, Math.ceil(v.length * 0.75) - 1)], min: v[0], max: v.at(-1), n: v.length, unit: "ms", digits: 0 });
   };
   const of = (kind, field) => (r) => r[kind].map((x) => x[field]);
+  pooled("J2 ⌘T key → the next frame drawn (GPUI)", of("j2", "frameAfterKey"));
+  pooled("J2 keystroke in the bar → the next frame drawn (GPUI)", of("j2", "frameAfterKeystroke"));
   pooled("J2 ⌘T key → JS has the new tab", of("j2", "js"));
   pooled("J2 ⌘T key → its command bar committed", of("j2", "commit"));
   pooled("J2 ⌘T key → that commit on screen", of("j2", "shown"));

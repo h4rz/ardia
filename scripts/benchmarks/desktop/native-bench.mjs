@@ -64,6 +64,10 @@
 //                               sample     main-thread `sample`s, idle and while switching and scrolling
 //                               prepare    prepare the app copies and both templates, and exit (see --prepared); none
 //                                          of it is a timing, so it can run beside the smoke test and the ratchet
+//                             On the GPUI app newtabkey, navigate, frames, profiles and loading drive its control socket:
+//                             ⌘T or a keystroke → the next frame it draws, Enter → the URL in its store and the page's
+//                             FCP, sidebar and swipe interactions as native input. framecounts reads the React Native JS
+//                             perf probe and stays React Native only. quick seeds a second profile to swipe to.
 //     --env K=V               repeatable: extra environment for every instance (DYLD_INSERT_LIBRARIES is appended to
 //                             the marker library). Instances stay muted; don't pass ARDIA_INSTANCE allowAudio.
 //     --control-env K=V       repeatable: extra environment for the control's instances only, so one app can be measured
@@ -190,7 +194,7 @@ import { LOADING_FIXTURE, summary } from "./native-summary.mjs";
 import { appIdentity, copyCachedTemplate, defaultCacheDir, fileSha256, keyProblems, lookupTemplate, sourceChanged, storePair, TEMPLATE_MAX_AGE_HOURS, templateKey, cachedAgeHours } from "./template-cache.mjs";
 import { sideLaunchEnv } from "./launch-env.mjs";
 import { premainOf } from "./premain.mjs";
-import { GpuiControl, gpuiOps, gpuiPhaseProblems, gpuiSeedSession, isGpuiApp, readyForGpui, socketPathProblem, writeGpuiAccess } from "./gpui-driver.mjs";
+import { GpuiControl, eventAt, gpuiOps, gpuiPhaseProblems, gpuiSeedSession, isGpuiApp, readyForGpui, seedsSecondProfile, socketPathProblem, writeGpuiAccess } from "./gpui-driver.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { values: opt } = parseArgs({
@@ -699,6 +703,7 @@ async function makeTemplate(side) {
   if (only.has("profiles")) {
     writeFileSync(join(dir, "session.json"), JSON.stringify(profileSeed(base(), +opt["profile-count"], sideSettings(side))));
     writeFileSync(join(dir, "onboarding.json"), JSON.stringify({ version: 1, completedAt: 1 }));
+    if (side.gpui) readyForGpui(dir);
     return;
   }
   if (opt.seed) {
@@ -709,7 +714,7 @@ async function makeTemplate(side) {
   log(`seeding a session (${side.label})`);
   writeFileSync(join(dir, "onboarding.json"), JSON.stringify({ version: 1, completedAt: 1 }));
   if (side.gpui) {
-    writeFileSync(join(dir, "session.json"), JSON.stringify(gpuiSeedSession(`${base()}/static?id=seed`, {}, { secondProfileUrl: opt.quick ? `${base()}/static?id=work` : null })));
+    writeFileSync(join(dir, "session.json"), JSON.stringify(gpuiSeedSession(`${base()}/static?id=seed`, {}, { secondProfileUrl: quickRecipe() ? `${base()}/static?id=work` : null })));
     writeGpuiAccess(dir);
   }
   const app = await new Instance(side, dir).launch();
@@ -744,7 +749,7 @@ function templateCache(side) {
     log(`${side.label}: not caching its template (--env or --control-env changes what the template's launch ran with)`);
     return null;
   }
-  const key = templateKey({ identity: appIdentity(side.app), bundleSha: side.results.meta.bundleSha, pagePort: server.address().port === +opt["page-port"] ? +opt["page-port"] : 0, recipe: opt.quick ? "quick" : "session" });
+  const key = templateKey({ identity: appIdentity(side.app), bundleSha: side.results.meta.bundleSha, pagePort: server.address().port === +opt["page-port"] ? +opt["page-port"] : 0, recipe: quickRecipe() ? "quick" : "session" });
   const problems = keyProblems(key);
   if (problems.length) {
     log(`${side.label}: not caching its template (${problems.join("; ")})`);
@@ -1078,7 +1083,99 @@ async function navigateByEnter(app, side, id, from) {
   };
 }
 
+const drawnFrames = async (app) => (await app.ctl.must("profile").catch(() => null))?.frames?.main?.frames ?? NaN;
+
+async function nextFrameAfter(app, at, before, timeout = 3000) {
+  if (!Number.isFinite(before)) return NaN;
+  for (const end = Date.now() + timeout; Date.now() < end; await sleep(4)) {
+    const now = await drawnFrames(app);
+    if (now > before) return Date.now() - at;
+  }
+  return NaN;
+}
+
+async function gpuiTabWithUrl(app, marker, timeout) {
+  for (const end = Date.now() + timeout; Date.now() < end; await sleep(5)) {
+    const tab = (await gpuiOps.focusedWindow(app.ctl)).tabs.find((t) => t.url.includes(marker));
+    if (tab) return { tab, at: Date.now() };
+  }
+  return null;
+}
+
+async function gpuiCloseNewTabs(app, before) {
+  for (const t of (await gpuiOps.focusedWindow(app.ctl)).tabs) if (!before.has(t.id)) await app.ctl.must("close_tab", { tab: t.id }).catch(() => null);
+}
+
+async function gpuiNewTabKey(app) {
+  const tabs = new Set((await gpuiOps.focusedWindow(app.ctl)).tabs.map((t) => t.id));
+  const before = await drawnFrames(app);
+  const at = await gpuiOps.key(app.ctl, "cmd-t");
+  const shown = await nextFrameAfter(app, at, before);
+  if (!Number.isFinite(shown)) return { lost: "no frame after ⌘T", tabs };
+  await sleep(150);
+  const typedBefore = await drawnFrames(app);
+  const typedAt = Date.now();
+  await gpuiOps.type(app.ctl, "n");
+  const suggest = await nextFrameAfter(app, typedAt, typedBefore);
+  if (!Number.isFinite(suggest)) return { lost: "no frame after the keystroke", tabs };
+  return { tabs, frameAfterKey: shown, frameAfterKeystroke: suggest };
+}
+
+async function gpuiNavigate(app, id, from) {
+  const url = `127.0.0.1:${server.address().port}/static?id=${id}`;
+  const tabs = new Set((await gpuiOps.focusedWindow(app.ctl)).tabs.map((t) => t.id));
+  const before = await drawnFrames(app);
+  const opened = await gpuiOps.key(app.ctl, from === "newtab" ? "cmd-t" : "cmd-l");
+  if (!Number.isFinite(await nextFrameAfter(app, opened, before))) return { lost: from === "newtab" ? "no bar" : "no panel", tabs };
+  await sleep(from === "newtab" ? 150 : 900);
+  await gpuiOps.type(app.ctl, url);
+  await sleep(500);
+  const at = await gpuiOps.key(app.ctl, "enter");
+  const stored = await gpuiTabWithUrl(app, `id=${id}`, 5000);
+  const page = await app.pageState(`id=${id}`, 20_000, (st) => st.fcp);
+  if (!page) return { lost: `no page (${stored ? "the tab has the URL" : "no tab has the URL"})`, tabs };
+  return { tabs, request: stored ? stored.at - at : NaN, pageFcp: page.fcp - at };
+}
+
+async function gpuiJourneyRun(side, i, parts) {
+  const n = +opt["journey-n"];
+  const app = new Instance(side, freshDir(side, `journeys-${i}`));
+  const r = { j2: [], j4new: [], j4page: [], lost: { j2: [], j4new: [], j4page: [] }, guard: null, load: [Math.round(loadavg()[0])], gpui: true };
+  const note = async (kind, x, k) => {
+    const { tabs, ...row } = x;
+    if (!x.lost) r[kind].push(row);
+    else {
+      r.lost[kind].push(x.lost);
+      log(`${side.tag}journeys ${i} ${kind} ${k}: lost (${x.lost})`);
+    }
+    await gpuiOps.key(app.ctl, "escape").catch(() => null);
+    await sleep(600);
+    if (kind !== "j4page" && tabs) await gpuiCloseNewTabs(app, tabs);
+    await sleep(kind === "j4page" ? 1200 : 1000);
+  };
+  try {
+    await app.launch();
+    await app.pageState("id=seed", 30_000, (s) => s.fcp);
+    await sleep(6000);
+    if (!((await drawnFrames(app)) > 0)) throw new Error("the GPUI app's profile snapshot counts no drawn frames (frames.main.frames): it can't time ⌘T to the next frame");
+    if (parts.has("newtabkey")) {
+      for (let k = 0; k < n; k++) await note("j2", await gpuiNewTabKey(app), k);
+      log(`${side.tag}journeys ${i} j2:`, JSON.stringify(r.j2.map((x) => Math.round(x.frameAfterKey))));
+    }
+    if (parts.has("navigate")) {
+      for (let k = 0; k < n; k++) await note("j4new", await gpuiNavigate(app, `j${i}n${pad2(k)}`, "newtab"), k);
+      for (let k = 0; k < n; k++) await note("j4page", await gpuiNavigate(app, `j${i}p${pad2(k)}`, "page"), k);
+      log(`${side.tag}journeys ${i} j4:`, JSON.stringify([r.j4new.map((x) => Math.round(x.pageFcp)), r.j4page.map((x) => Math.round(x.pageFcp))]));
+    }
+    r.load.push(Math.round(loadavg()[0]));
+    side.results.journeys.push(r);
+  } finally {
+    await app.done();
+  }
+}
+
 async function journeyRun(side, i, parts) {
+  if (side.gpui) return gpuiJourneyRun(side, i, parts);
   const dir = freshDir(side, `journeys-${i}`);
   writeFileSync(join(dir, "telemetry.json"), JSON.stringify({ ...TELEMETRY_ON, crashCursor: Date.now() }));
   writeFileSync(join(dir, "bench-offline"), "1");
@@ -1143,8 +1240,11 @@ async function profilesRun(side, i) {
   const count = +opt["profile-count"];
   const visits = Math.min(count - 1, +(opt["profile-visits"] ?? count - 1));
   const painted = (n, since = 0) => app.pageState(`id=profile-${n}`, 30_000, (s) => s.fcp > since || (s.shown ?? []).some(([, at]) => at > since));
-  const show = (n) => app.run(`const s = ac.store.getState(); const at = ac.now(); s.switchProfile(s.windowOrder[0], "${n ? `profile-${n}` : "default"}"); return at;`);
-  const loadedProfiles = () => app.run(`return ac.loadedProfiles().then((profiles) => profiles.length);`).catch(() => NaN);
+  const profileId = (n) => (n ? `profile-${n}` : "default");
+  const show = (n) => app.gpui ? gpuiOps.switchProfile(app.ctl, profileId(n))
+    : app.run(`const s = ac.store.getState(); const at = ac.now(); s.switchProfile(s.windowOrder[0], "${profileId(n)}"); return at;`);
+  const loadedProfiles = () => (app.gpui ? gpuiOps.loadedProfiles(app.ctl) : app.run(`return ac.loadedProfiles().then((profiles) => profiles.length);`)).catch(() => NaN);
+  const SETTING_KEYS = ["loadProfilesWhenOpened", "unloadProfilesAfter", "memorySaver"];
   try {
     await app.launch();
     if (!(await painted(0))) throw new Error("the Personal page didn't paint");
@@ -1159,7 +1259,8 @@ async function profilesRun(side, i) {
     await sleep(warmupMs);
     const before = { memory: footprint(usage(app.pid)), loaded: await loadedProfiles() };
     await sleep(idleMs - warmupMs);
-    const settings = await app.run(`const s = ac.store.getState().settings; return { loadProfilesWhenOpened: s.loadProfilesWhenOpened, unloadProfilesAfter: s.unloadProfilesAfter ?? null, memorySaver: s.memorySaver };`);
+    const settings = app.gpui ? await gpuiOps.settings(app.ctl, SETTING_KEYS).catch(() => null)
+      : await app.run(`const s = ac.store.getState().settings; return { loadProfilesWhenOpened: s.loadProfilesWhenOpened, unloadProfilesAfter: s.unloadProfilesAfter ?? null, memorySaver: s.memorySaver };`);
     const after = { memory: footprint(usage(app.pid)), loaded: await loadedProfiles() };
     let back = NaN, reloaded = null;
     if (visits) {
@@ -1179,7 +1280,9 @@ async function profilesRun(side, i) {
 
 const SESSION_PARTS = ["idle", "memory", "switch", "newtab", "newwindow"];
 
-const QUICK = { switches: 8, swipes: 6, windows: 4, swipeWindowMs: 700 };
+const QUICK = { switches: 8, swipes: 6, windows: 4, swipeWindowMs: 700, swipeDx: 300 };
+
+const quickRecipe = () => seedsSecondProfile({ quick: opt.quick, only });
 
 async function readTurns(app) {
   const file = join(app.dataDir, "bench-turns.txt");
@@ -1196,21 +1299,35 @@ async function readTurns(app) {
 }
 
 async function profileSwipes(app, count) {
+  const profiles = await gpuiOps.profileIds(app.ctl);
+  if (profiles.length < 2) throw new Error(`profile swipes need a second profile to swipe to, and the window has ${profiles.length}: the quick template seeds one whenever the quick phase runs`);
+  await app.ctl.subscribe(["profile.switched"]);
+  const inputBefore = await gpuiOps.inputToFrame(app.ctl);
   const swipes = [];
+  let toNext = -1;
   for (let k = 0; k < count; k++) {
     const from = await gpuiOps.windowProfile(app.ctl);
+    const index = profiles.indexOf(from);
+    const forward = index < profiles.length - 1;
     const at = Date.now();
-    await gpuiOps.swipeSidebar(app.ctl, k % 2 ? 300 : -300);
+    await gpuiOps.swipeSidebar(app.ctl, (forward ? toNext : -toNext) * QUICK.swipeDx, { paced: true });
     await sleep(QUICK.swipeWindowMs);
-    swipes.push({ at, switched: (await gpuiOps.windowProfile(app.ctl)) !== from });
+    const to = await gpuiOps.windowProfile(app.ctl);
+    const event = app.ctl.eventsSince("profile.switched", at).find((e) => e.data?.from === from);
+    const switched = to !== from;
+    if (!switched && k === 0) toNext = -toNext;
+    swipes.push({ at, from, to, switched, switchMs: switched && event ? eventAt(event) - at : NaN });
     await sleep(300);
   }
+  const inputAfter = await gpuiOps.inputToFrame(app.ctl);
   const turns = await readTurns(app);
   const inSwipes = turns.filter(([start]) => swipes.some((w) => start >= w.at && start < w.at + QUICK.swipeWindowMs)).map(([, ms]) => ms).sort((a, b) => b - a);
   const frames = Math.round((swipes.length * QUICK.swipeWindowMs * 60) / 1000);
   const rank = Math.max(1, Math.ceil(frames * 0.01));
   const p99 = turns.length ? (inSwipes[rank - 1] ?? 0) : NaN;
-  return { p99, max: inSwipes[0] ?? NaN, turns: inSwipes.length, frames, switched: swipes.filter((w) => w.switched).length, swipes: swipes.length };
+  const switchMs = swipes.map((w) => w.switchMs).filter(Number.isFinite);
+  return { p99, max: inSwipes[0] ?? NaN, turns: inSwipes.length, frames, switched: swipes.filter((w) => w.switched).length, swipes: swipes.length,
+    profiles: profiles.length, switchMs, inputToFrame: { before: inputBefore, after: inputAfter } };
 }
 
 const ENERGY_TABS = 3;
@@ -1400,8 +1517,14 @@ async function fixturePage(app) {
   }
 }
 
+async function activeTabNow(app) {
+  if (!app.gpui) return app.run(`return ${ACTIVE_TAB};`);
+  const tab = await gpuiOps.activeTab(app.ctl);
+  return { id: tab?.id ?? null, url: tab?.url ?? null, appLoading: tab ? !!tab.loading : null };
+}
+
 async function activeLoading(app) {
-  const tab = await app.run(`return ${ACTIVE_TAB};`);
+  const tab = await activeTabNow(app);
   const page = tab.url?.includes(LOADING_FIXTURE) ? await fixturePage(app) : null;
   const pageLoading = page?.url?.includes(LOADING_FIXTURE) ? page.state === "loading" : null;
   return { ...tab, pageLoading, loading: tab.appLoading ?? pageLoading ?? false };
@@ -1417,7 +1540,7 @@ async function loadingRun(side, i) {
     await sleep(30_000);
     r.loadedBefore = await activeLoading(app);
     r.loaded = await idleWindow(app, secs);
-    await app.run(`ac.store.getState().newTab(${WINDOW}, { url: "${base()}${LOADING_FIXTURE}" }); return true;`);
+    await ops.newTab(app, `${base()}${LOADING_FIXTURE}`);
     await app.pageState("id=load", 30_000, (s) => s.vis);
     let state = null;
     for (const end = Date.now() + 20_000; Date.now() < end && !(state?.loading && state.url?.includes(LOADING_FIXTURE)); await sleep(100)) state = await activeLoading(app);
