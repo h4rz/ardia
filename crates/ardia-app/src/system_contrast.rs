@@ -13,7 +13,7 @@ pub fn install(cx: &mut App, coordinator: &Arc<AppCoordinator>) {
         }
     });
     ardia_ui::look::set_system_increase_contrast(increase_contrast(), cx);
-    cx.set_reduce_motion(reduce_motion());
+    ardia_ui::look::set_system_reduce_motion(reduce_motion(), cx);
 }
 
 #[cfg(target_os = "macos")]

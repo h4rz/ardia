@@ -689,7 +689,7 @@ impl Shell {
             }
             ShellEffect::DismissControlPeer { ask } => crate::control_doorbell::dismiss(ask, cx),
             ShellEffect::SystemContrast(on) => ardia_ui::look::set_system_increase_contrast(on, cx),
-            ShellEffect::SystemReduceMotion(on) => cx.set_reduce_motion(on),
+            ShellEffect::SystemReduceMotion(on) => ardia_ui::look::set_system_reduce_motion(on, cx),
             #[cfg(not(target_os = "macos"))]
             ShellEffect::ApplyAppIcon => {
                 let coordinator = self.coordinator.weak();

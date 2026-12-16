@@ -2,7 +2,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use ardia_state::profiles::Profile;
-use ardia_state::settings::{Appearance, Settings};
+use ardia_state::settings::{Appearance, ReduceMotion, Settings};
 use ardia_state::{BrowserState, ProfileId};
 use ardia_theme::tokens::{self, DiaTokens};
 use ardia_theme::{
@@ -84,6 +84,44 @@ pub fn set_system_increase_contrast(on: bool, cx: &mut gpui::App) {
     if was != on || !cx.has_global::<SystemContrast>() {
         cx.set_global(SystemContrast(on));
     }
+}
+
+#[derive(Clone, Copy, Default)]
+struct MotionPreference {
+    setting: ReduceMotion,
+    system: bool,
+}
+
+impl gpui::Global for MotionPreference {}
+
+impl MotionPreference {
+    fn current(cx: &gpui::App) -> Self {
+        cx.try_global::<Self>().copied().unwrap_or_default()
+    }
+
+    fn apply(self, cx: &mut gpui::App) {
+        cx.set_global(self);
+        cx.set_reduce_motion(match self.setting {
+            ReduceMotion::System => self.system,
+            ReduceMotion::On => true,
+            ReduceMotion::Off => false,
+        });
+    }
+}
+
+pub fn set_system_reduce_motion(on: bool, cx: &mut gpui::App) {
+    let mut motion = MotionPreference::current(cx);
+    motion.system = on;
+    motion.apply(cx);
+}
+
+pub fn set_reduce_motion_setting(setting: ReduceMotion, cx: &mut gpui::App) {
+    let mut motion = MotionPreference::current(cx);
+    if motion.setting == setting {
+        return;
+    }
+    motion.setting = setting;
+    motion.apply(cx);
 }
 
 pub fn liquid_glass_available() -> bool {
@@ -589,6 +627,24 @@ mod tests {
 
     fn state() -> BrowserState {
         BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0)
+    }
+
+    #[gpui::test]
+    fn reduce_motion_restores_the_latest_system_value(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_reduce_motion(true);
+            set_reduce_motion_setting(ReduceMotion::System, cx);
+            assert!(cx.reduce_motion());
+            set_system_reduce_motion(false, cx);
+            assert!(!cx.reduce_motion());
+            set_reduce_motion_setting(ReduceMotion::On, cx);
+            assert!(cx.reduce_motion());
+            set_reduce_motion_setting(ReduceMotion::Off, cx);
+            set_system_reduce_motion(true, cx);
+            assert!(!cx.reduce_motion());
+            set_reduce_motion_setting(ReduceMotion::System, cx);
+            assert!(cx.reduce_motion());
+        });
     }
 
     #[test]
