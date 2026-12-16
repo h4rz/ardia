@@ -254,8 +254,7 @@ pub fn checked(
             out.values.push((key.clone(), Value::Array(entries)));
             continue;
         }
-        let mut probe = settings.clone();
-        if probe.set(key, value).is_err() {
+        if settings.clone().set(key, value).is_err() {
             out.problems
                 .push(format!("{label}: {key} {}", described(key)));
             continue;
