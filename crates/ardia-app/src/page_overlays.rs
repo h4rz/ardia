@@ -4,7 +4,9 @@ use std::sync::atomic::Ordering;
 use ardia_engine::{EngineEvent, TabCommand};
 use ardia_state::{TabId, WindowId};
 use ardia_ui::host_data::HostTopics;
-use ardia_ui::window::page_overlays::{NavigationStep, PageOverlay, hover_status, status_at_top};
+use ardia_ui::window::page_overlays::{
+    NavigationStep, PageGone, PageOverlay, hover_status, status_at_top,
+};
 
 use crate::coordinator::AppCoordinator;
 
@@ -14,8 +16,7 @@ pub struct PageOverlayBook {
 }
 
 fn clear_crash(page: &mut PageOverlay) {
-    page.crashed = false;
-    page.launch_failed = false;
+    page.gone = None;
 }
 
 impl PageOverlayBook {
@@ -51,8 +52,11 @@ impl PageOverlayBook {
                 page.status_at_top = page.status.is_some() && status_at_top(from_bottom);
             }),
             EngineEvent::RendererGone { status, .. } if !quitting => self.edit(tab, |page| {
-                page.crashed = true;
-                page.launch_failed = status == "launchFailed";
+                page.gone = Some(if status == "launchFailed" {
+                    PageGone::LaunchFailed { can_restart: false }
+                } else {
+                    PageGone::Crashed
+                });
                 page.unresponsive = false;
                 page.status = None;
             }),
@@ -176,7 +180,9 @@ impl AppCoordinator {
         let (mut overlay, handoff) = {
             let bridge = self.bridge.lock();
             let mut overlay = bridge.page_overlays.overlay(tab);
-            overlay.can_restart = bridge.gpu_access.target.is_some();
+            if let Some(PageGone::LaunchFailed { can_restart }) = overlay.gone.as_mut() {
+                *can_restart = bridge.gpu_access.target.is_some();
+            }
             (overlay, bridge.handoffs.card(tab))
         };
         overlay.handoff = handoff.map(|mut card| {
@@ -334,29 +340,26 @@ mod tests {
         };
         assert!(!book.apply(&tab, &gone, true, None));
         assert!(book.apply(&tab, &gone, false, None));
-        assert!(book.overlay(&tab).crashed);
-        assert!(!book.overlay(&tab).launch_failed);
+        assert_eq!(book.overlay(&tab).gone, Some(PageGone::Crashed));
         let reload = EngineEvent::LoadingChanged {
             tab: engine_tab(),
             loading: true,
         };
         assert!(book.apply(&tab, &reload, false, None));
-        assert!(!book.overlay(&tab).crashed);
+        assert_eq!(book.overlay(&tab).gone, None);
         let failed = EngineEvent::RendererGone {
             tab: engine_tab(),
             status: "launchFailed".into(),
             code: 1003,
         };
+        let launch_failed = Some(PageGone::LaunchFailed { can_restart: false });
         assert!(book.apply(&tab, &failed, false, None));
-        assert!(book.overlay(&tab).crashed);
-        assert!(book.overlay(&tab).launch_failed);
+        assert_eq!(book.overlay(&tab).gone, launch_failed);
         assert!(book.apply(&tab, &gone, false, None));
-        assert!(book.overlay(&tab).crashed);
-        assert!(!book.overlay(&tab).launch_failed);
+        assert_eq!(book.overlay(&tab).gone, Some(PageGone::Crashed));
         assert!(book.apply(&tab, &failed, false, None));
         assert!(book.apply(&tab, &reload, false, None));
-        assert!(!book.overlay(&tab).crashed);
-        assert!(!book.overlay(&tab).launch_failed);
+        assert_eq!(book.overlay(&tab).gone, None);
     }
 
     #[test]

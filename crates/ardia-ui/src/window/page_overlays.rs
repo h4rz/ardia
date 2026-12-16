@@ -34,13 +34,17 @@ use crate::window::motion::{Curve, Motion};
 pub struct PageOverlay {
     pub status: Option<String>,
     pub status_at_top: bool,
-    pub crashed: bool,
-    pub launch_failed: bool,
-    pub can_restart: bool,
+    pub gone: Option<PageGone>,
     pub unresponsive: bool,
     pub handoff: Option<HandoffCard>,
     pub agent: bool,
     pub cursor: Option<(i32, i32)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageGone {
+    Crashed,
+    LaunchFailed { can_restart: bool },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1122,8 +1126,8 @@ impl PaneOverlays {
                 self.status.opacity(now),
             ));
         }
-        if overlay.crashed {
-            out.push(crashed_page(c, page, tab, overlay));
+        if let Some(gone) = overlay.gone {
+            out.push(crashed_page(c, page, tab, gone));
         } else if overlay.unresponsive {
             out.push(unresponsive_dialog(c, page, tab));
         }
@@ -1265,33 +1269,32 @@ fn pane_corners(div: gpui::Div, c: &Chrome) -> gpui::Div {
     }
 }
 
-fn crashed_page(c: &Chrome, page: Rect, tab: &TabId, overlay: &PageOverlay) -> AnyElement {
+fn crashed_page(c: &Chrome, page: Rect, tab: &TabId, gone: PageGone) -> AnyElement {
     let p = c.p;
     let colors = window_colors(c.look.dark);
-    let (selector, title, body, retry) = if overlay.launch_failed {
-        (
+    let (selector, title, body, retry) = match gone {
+        PageGone::LaunchFailed { can_restart } => (
             "sad-tab-launch-failed",
             crate::i18n::t("Ardia couldn't open this page"),
-            if overlay.can_restart {
+            if can_restart {
                 crate::i18n::t("Restarting Ardia usually fixes this.")
             } else {
                 crate::i18n::t("Quitting and reopening Ardia usually fixes this.")
             },
             PushButton::new("sad-tab-try-again", "Try Again", p),
-        )
-    } else {
-        (
+        ),
+        PageGone::Crashed => (
             "sad-tab",
             crate::i18n::t("This tab needs to reload"),
             crate::i18n::t("Something went wrong with this tab. Reloading often fixes it."),
             PushButton::new("sad-tab-reload", "Reload", p),
-        )
+        ),
     };
     let retry = retry.on_click(
         c.emit
             .click(Msg::PaneOverlay(PaneOverlayMsg::Reload(tab.clone()))),
     );
-    let actions = if overlay.launch_failed && overlay.can_restart {
+    let actions = if gone == (PageGone::LaunchFailed { can_restart: true }) {
         let restart = PushButton::new("sad-tab-restart", "Restart Ardia", p)
             .kind(ButtonKind::Primary)
             .on_click(c.emit.click(Msg::PaneOverlay(PaneOverlayMsg::RestartArdia)));
