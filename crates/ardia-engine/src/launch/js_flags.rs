@@ -11,24 +11,17 @@ pub(super) fn merge(args: &mut Vec<String>) {
         }
     });
     let mut flags = Vec::new();
-    for (name, default) in [
-        ("memory-reducer-gc-count", "--memory-reducer-gc-count=1"),
-        (
-            "memory-reducer-for-small-heaps",
-            "--no-memory-reducer-for-small-heaps",
-        ),
-    ] {
-        if !overrides.iter().any(|flag| {
-            let flag = flag
-                .split('=')
-                .next()
-                .unwrap_or_default()
-                .trim_start_matches('-')
-                .replace('_', "-");
-            flag.strip_prefix("no-").unwrap_or(&flag) == name
-        }) {
-            flags.push(default.to_owned());
-        }
+    let names_limit_based = |flag: &String| {
+        let flag = flag
+            .split('=')
+            .next()
+            .unwrap_or_default()
+            .trim_start_matches('-')
+            .replace('_', "-");
+        flag.strip_prefix("no-").unwrap_or(&flag) == "memory-reducer-limit-based"
+    };
+    if !overrides.iter().any(names_limit_based) {
+        flags.push("--memory-reducer-limit-based".to_owned());
     }
     flags.extend(overrides);
     args.push(format!("--js-flags={}", flags.join(" ")));
@@ -44,7 +37,7 @@ mod tests {
         options.mock_keychain = true;
         options.extra_switches = vec!["-js-flags=--trace-gc --memory_reducer_gc_count=2".into()];
         options.passthrough = vec![
-            "--js-flags=--memory-reducer-for-small-heaps".into(),
+            "--js-flags=--no_memory_reducer_limit_based".into(),
             "--".into(),
             "--js-flags=--no-memory-reducer".into(),
         ];
@@ -56,7 +49,7 @@ mod tests {
             .collect();
         assert_eq!(
             flags,
-            ["--js-flags=--trace-gc --memory_reducer_gc_count=2 --memory-reducer-for-small-heaps"]
+            ["--js-flags=--trace-gc --memory_reducer_gc_count=2 --no_memory_reducer_limit_based"]
         );
     }
 }

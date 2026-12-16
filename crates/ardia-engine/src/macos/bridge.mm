@@ -1558,19 +1558,24 @@ static bool InEarlyReveal(NSView *view) {
   return false;
 }
 
-static NSView *SoleShownPageContainer(NSView *host) {
+static bool HostsGpui(NSView *host) {
   static Class gpuiView = NSClassFromString(@"GPUIView");
+  if (!gpuiView) return false;
+  for (NSView *subview in host.subviews)
+    if ([subview isKindOfClass:gpuiView]) return true;
+  return false;
+}
+
+static NSView *SoleShownPageContainer(NSView *host) {
   static Class container = NSClassFromString(@"GPUINativeViewContainer");
-  if (!gpuiView || !container) return nil;
-  bool hostsGpui = false;
+  if (!container || !HostsGpui(host)) return nil;
   NSView *shown = nil;
   for (NSView *subview in host.subviews) {
-    if ([subview isKindOfClass:gpuiView]) hostsGpui = true;
     if (![subview isKindOfClass:container] || subview.hidden || subview.alphaValue <= 0) continue;
     if (shown) return nil;
     shown = subview;
   }
-  return hostsGpui ? shown : nil;
+  return shown;
 }
 
 static void RevealInsertedTab(ArdiaCoreWindow *window, ArdiaCoreTab *tab, ArdiaCoreTab *opener, NSString *disposition) {
@@ -2358,6 +2363,8 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
 
 namespace {
 
+void ShowWindowInactive(ArdiaCoreWindow *window);
+
 template <typename Body>
 ArdiaBridgeStatus Guarded(Body body) {
   if (!NSThread.isMainThread) return ARDIA_BRIDGE_WRONG_THREAD;
@@ -2646,7 +2653,7 @@ NSDictionary<NSString *, WindowOp> *WindowOps() {
       @"placeTab" : WINDOW_VOID([window placeTab:NeedTab(a, @"tab") index:Int(a, @"index") pinned:Flag(a, @"pinned")]),
       @"setActiveProfile" : WINDOW_VOID(window.activeProfile = Absent(a, @"profile") ? nil : NeedProfile(a, @"profile")),
       @"prepareProfile" : WINDOW_VOID([window prepareProfile:NeedProfile(a, @"profile")]),
-      @"showInactive" : WINDOW_VOID([window showInactive]),
+      @"showInactive" : WINDOW_VOID(ShowWindowInactive(window)),
       @"setActedFullScreen" : WINDOW_VOID(window.actedFullScreen = Flag(a, @"on")),
       @"setInternal" : WINDOW_VOID(window.internal = Flag(a, @"on")),
       @"setAutomation" : WINDOW_VOID(window.automation = Flag(a, @"on")),
@@ -3764,6 +3771,14 @@ extern "C" ArdiaBridgeStatus ardia_bridge_window_levels(void *window, int64_t *a
 }
 
 namespace {
+
+void ShowWindowInactive(ArdiaCoreWindow *window) {
+  if (gGuardInstalled.load() && NSApp.isHidden && !guard::gHideAsked) [NSApp unhideWithoutActivation];
+  [window showInactive];
+  NSWindow *ns = window.window;
+  if (!ns || window.internal || ns.alphaValue > 0 || !ns.visible || !HostsGpui(window.hostView)) return;
+  ns.alphaValue = 1;
+}
 
 bool CloseForeignWindow(NSWindow *window) {
   if (!window || window.sheetParent || !(window.styleMask & NSWindowStyleMaskClosable)) return false;
