@@ -1,6 +1,8 @@
 #[cfg(windows)]
 mod windows;
 
+use std::cell::Cell;
+
 #[cfg(any(windows, test))]
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -56,6 +58,30 @@ pub(crate) fn collect_descendants(
     out
 }
 
+thread_local! {
+    static SHARED_FOOTPRINT: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+#[must_use]
+pub struct SharedFootprint(());
+
+impl SharedFootprint {
+    fn hold(bytes: Option<u64>) -> Self {
+        SHARED_FOOTPRINT.with(|shared| shared.set(bytes));
+        Self(())
+    }
+}
+
+impl Drop for SharedFootprint {
+    fn drop(&mut self) {
+        SHARED_FOOTPRINT.with(|shared| shared.set(None));
+    }
+}
+
+fn take_shared_footprint() -> Option<u64> {
+    SHARED_FOOTPRINT.with(Cell::take)
+}
+
 pub fn is_renderer_command(line: &str) -> bool {
     line.contains(" --type=renderer") && !line.contains(" --extension-process")
 }
@@ -91,6 +117,8 @@ mod mac {
 
     use super::{argv_of, is_gpu_command, is_renderer_command};
     use crate::busy_tabs::CpuReading;
+
+    type Walk = VecDeque<(i32, Option<(u64, u64)>, u8)>;
 
     const PROC_PPID_ONLY: u32 = 6;
     const MAX_CHILDREN: usize = 1024;
@@ -334,6 +362,80 @@ mod mac {
         Some(rows)
     }
 
+    pub fn sample_with_footprint() -> (Option<Vec<CpuReading>>, Option<u64>) {
+        let me = std::process::id() as i32;
+        let pids = children(me);
+        let Ok(mut known) = known().lock() else {
+            return (None, process_tree_footprint_bytes());
+        };
+        let own = rusage(me).map(|usage| usage.ri_phys_footprint);
+        let mut total = own.unwrap_or(0);
+        let mut seen = HashSet::new();
+        seen.insert(me);
+        let mut queue = VecDeque::new();
+        let mut alive = HashMap::new();
+        let mut rows = Vec::new();
+        for pid in pids {
+            let counted = seen.len() < MAX_CHILDREN && seen.insert(pid);
+            let Some(bsd) = bsd_info(pid).filter(|bsd| bsd.ppid == me) else {
+                continue;
+            };
+            let cached = known
+                .get(&pid)
+                .copied()
+                .filter(|k| k.bsd_started == bsd.started);
+            let renderer = match cached {
+                Some(cached) => cached.renderer,
+                None => command_line(pid).is_some_and(|line| is_renderer_command(&line)),
+            };
+            let Some(usage) = rusage(pid) else {
+                continue;
+            };
+            let Some(after) = bsd_info(pid) else {
+                continue;
+            };
+            if after.ppid != me || after.started != bsd.started {
+                continue;
+            }
+            if counted {
+                total = total.saturating_add(usage.ri_phys_footprint);
+                queue.push_back((pid, Some(bsd.started), 1u8));
+            }
+            let started = match cached {
+                Some(cached)
+                    if cached.renderer && usage.ri_proc_start_abstime != cached.started =>
+                {
+                    continue;
+                }
+                Some(cached) => cached.started,
+                None => usage.ri_proc_start_abstime,
+            };
+            alive.insert(
+                pid,
+                Known {
+                    started,
+                    bsd_started: bsd.started,
+                    renderer,
+                },
+            );
+            if renderer {
+                let ticks = usage.ri_user_time.wrapping_add(usage.ri_system_time);
+                rows.push(CpuReading {
+                    pid,
+                    started: started as f64,
+                    cpu_ms: ticks as f64 * ticks_to_nanos() / 1_000_000.0,
+                });
+            }
+        }
+        *known = alive;
+        drop(known);
+        let footprint = own.map(|_| {
+            add_descendants(&mut total, &mut seen, queue);
+            total
+        });
+        (Some(rows), footprint)
+    }
+
     pub fn process_tree_footprint_bytes() -> Option<u64> {
         let me = std::process::id() as i32;
         let mut total = rusage(me)?.ri_phys_footprint;
@@ -341,6 +443,11 @@ mod mac {
         seen.insert(me);
         let mut queue = VecDeque::new();
         queue.push_back((me, None::<(u64, u64)>, 0u8));
+        add_descendants(&mut total, &mut seen, queue);
+        Some(total)
+    }
+
+    fn add_descendants(total: &mut u64, seen: &mut HashSet<i32>, mut queue: Walk) {
         while let Some((parent, expected_started, depth)) = queue.pop_front() {
             if depth >= 3 || seen.len() >= MAX_CHILDREN {
                 continue;
@@ -366,11 +473,10 @@ mod mac {
                 if after.ppid != parent || after.started != before.started {
                     continue;
                 }
-                total = total.saturating_add(usage.ri_phys_footprint);
+                *total = total.saturating_add(usage.ri_phys_footprint);
                 queue.push_back((pid, Some(before.started), depth + 1));
             }
         }
-        Some(total)
     }
 }
 
@@ -396,7 +502,22 @@ pub fn sample() -> Option<Vec<CpuReading>> {
     }
 }
 
+pub fn sample_and_share_footprint() -> (Option<Vec<CpuReading>>, SharedFootprint) {
+    #[cfg(target_os = "macos")]
+    {
+        let (readings, footprint) = mac::sample_with_footprint();
+        (readings, SharedFootprint::hold(footprint))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        (None, SharedFootprint::hold(None))
+    }
+}
+
 pub fn process_tree_footprint_bytes() -> Option<u64> {
+    if let Some(bytes) = take_shared_footprint() {
+        return Some(bytes);
+    }
     #[cfg(target_os = "macos")]
     {
         mac::process_tree_footprint_bytes()
@@ -489,6 +610,50 @@ mod tests {
         assert!(sample().is_some());
         assert!(gpu_processes().is_empty());
         assert!(process_tree_footprint_bytes().is_some_and(|bytes| bytes > 0));
+    }
+
+    #[test]
+    fn a_shared_footprint_answers_one_read_on_its_thread_until_dropped() {
+        let shared = SharedFootprint::hold(Some(42));
+        let elsewhere = std::thread::spawn(take_shared_footprint)
+            .join()
+            .expect("other thread");
+        assert_eq!(elsewhere, None);
+        assert_eq!(process_tree_footprint_bytes(), Some(42));
+        assert_ne!(process_tree_footprint_bytes(), Some(42));
+        drop(shared);
+        let unread = SharedFootprint::hold(Some(7));
+        drop(unread);
+        assert_eq!(take_shared_footprint(), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn one_shared_pass_reads_the_same_tree_as_the_separate_probes() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("5")
+            .spawn()
+            .expect("spawn child");
+        let separate_rows = sample().expect("separate sample");
+        let separate_bytes = process_tree_footprint_bytes().expect("separate footprint");
+        let (rows, shared) = sample_and_share_footprint();
+        let shared_bytes = process_tree_footprint_bytes().expect("shared footprint");
+        drop(shared);
+        let again = sample().expect("sample after the shared pass");
+        let _ = child.kill();
+        let _ = child.wait();
+        let pid = child.id() as i32;
+        let rows = rows.expect("shared sample");
+        assert!(rows.iter().all(|row| row.pid != pid));
+        assert!(again.iter().all(|row| row.pid != pid));
+        assert_eq!(rows.len(), separate_rows.len());
+        assert!(shared_bytes > 0);
+        let drift = shared_bytes.abs_diff(separate_bytes);
+        assert!(
+            drift < separate_bytes / 2,
+            "shared {shared_bytes} vs separate {separate_bytes}"
+        );
+        assert_eq!(take_shared_footprint(), None);
     }
 
     #[cfg(target_os = "macos")]

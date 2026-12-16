@@ -12,9 +12,10 @@ use serde_json::{Value, json};
 
 use crate::coordinator::AppCoordinator;
 
-pub const BUSY_TICK_MS: Millis = 10_000;
+pub const BUSY_TICK_MS: Millis = 20_000;
 pub const HOT_CORES: f64 = 0.7;
 pub const SUSTAINED_MS: Millis = 120_000;
+const COOL_CORES: f64 = 0.15;
 const LONGEST_GAP_MS: Millis = BUSY_TICK_MS * 5 / 2;
 const OWNERS_FRESH_MS: Millis = 5 * 60_000;
 const QUIET_AFTER_WARNING_MS: Millis = 120 * 60_000;
@@ -312,9 +313,50 @@ impl BusyBook {
         if self.unsupported || self.ticking {
             return NextTick::Idle;
         }
-        match self.last_tick_at {
-            Some(at) => NextTick::At(at + BUSY_TICK_MS),
+        match self.due_at() {
+            Some(at) => NextTick::At(at),
             None => NextTick::Immediate,
+        }
+    }
+
+    fn all_cool(&self) -> bool {
+        self.heat.values().all(|heat| heat.cores < COOL_CORES)
+    }
+
+    fn due_at(&self) -> Option<Millis> {
+        let cadence = self.last_tick_at.map(|at| at + BUSY_TICK_MS);
+        if !self.all_cool() {
+            return cadence;
+        }
+        let Some(first_hidden) = self.hidden_since.values().min() else {
+            return cadence;
+        };
+        let hidden_long_enough = first_hidden + BUSY_TICK_MS;
+        Some(cadence.map_or(hidden_long_enough, |at| at.max(hidden_long_enough)))
+    }
+
+    fn due(&self, now: Millis) -> bool {
+        self.due_at().is_none_or(|at| now >= at)
+    }
+
+    fn note_hidden(
+        &mut self,
+        state: &BrowserState,
+        shown: &HashSet<TabId>,
+        bound: &[TabId],
+        now: Millis,
+    ) {
+        self.hidden_since
+            .retain(|id, _| state.tab(id.as_str()).is_some() && !shown.contains(id));
+        self.hidden_since.retain(|id, since| {
+            state
+                .tab(id.as_str())
+                .is_none_or(|t| t.last_active_at < *since)
+        });
+        for id in bound {
+            if state.tab(id.as_str()).is_some() && !shown.contains(id) {
+                self.hidden_since.entry(id.clone()).or_insert(now);
+            }
         }
     }
 }
@@ -501,8 +543,7 @@ impl AppCoordinator {
             let busy = &mut bridge.lifecycle.busy;
             busy.watching
                 .get_or_insert(state.settings.busy_tab_warnings);
-            let due = busy.last_tick_at.is_none_or(|at| now - at >= BUSY_TICK_MS);
-            if !watching || busy.unsupported || busy.ticking || !due {
+            if !watching || busy.unsupported || busy.ticking || !busy.due(now) {
                 return None;
             }
         }
@@ -517,20 +558,12 @@ impl AppCoordinator {
             if busy.unsupported || busy.ticking {
                 return None;
             }
+            busy.note_hidden(state, &shown, &bound, now);
+            if !busy.due(now) {
+                return None;
+            }
             busy.ticking = true;
             busy.last_tick_at = Some(now);
-            busy.hidden_since
-                .retain(|id, _| state.tab(id.as_str()).is_some() && !shown.contains(id));
-            busy.hidden_since.retain(|id, since| {
-                state
-                    .tab(id.as_str())
-                    .is_none_or(|t| t.last_active_at < *since)
-            });
-            for id in &bound {
-                if state.tab(id.as_str()).is_some() && !shown.contains(id) {
-                    busy.hidden_since.entry(id.clone()).or_insert(now);
-                }
-            }
             busy.quiet_until.retain(|_, until| *until > now);
             busy.kept_tabs.retain(|id| state.tab(id.as_str()).is_some());
             busy.generation
@@ -1370,7 +1403,17 @@ mod tests {
         let consent = ardia_telemetry::consent_now();
         let world = World::new(1);
         let now = ardia_state::store::now_ms();
-        world.app.bridge.lock().lifecycle.busy.last_tick_at = None;
+        let tab = world.hidden[0].clone();
+        hidden_since(&world, &tab, now - 2 * BUSY_TICK_MS);
+        {
+            let mut bridge = world.app.bridge.lock();
+            bridge
+                .lifecycle
+                .busy
+                .hidden_since
+                .insert(tab, now - BUSY_TICK_MS);
+            bridge.lifecycle.busy.last_tick_at = None;
+        }
         taken(consent.as_ref());
         let state = world.app.store().snapshot();
         world.app.tend_busy_tabs(&state, now);
@@ -1455,18 +1498,21 @@ mod tests {
 
     #[test]
     fn a_renderer_is_busy_after_two_minutes_above_seven_tenths_of_a_core() {
+        const _: () = assert!(SUSTAINED_MS / BUSY_TICK_MS >= 6);
+        const _: () = assert!(LONGEST_GAP_MS > 2 * BUSY_TICK_MS);
+        let ticks = SUSTAINED_MS / BUSY_TICK_MS;
         let mut heat = HashMap::new();
         let mut cpu = 0.0;
-        for tick in 0..=12 {
+        for tick in 0..=ticks {
             let now = tick * BUSY_TICK_MS;
             heat = read_heat(&heat, &[reading(9, cpu)], now, HOT_CORES);
             cpu += 0.8 * BUSY_TICK_MS as f64;
-            if tick < 12 {
+            if tick < ticks {
                 assert!(sustained_busy(&heat).is_empty(), "tick {tick}");
             }
         }
         assert_eq!(sustained_busy(&heat), vec![9]);
-        assert_eq!(heat[&9].busy_since, Some(12 * BUSY_TICK_MS));
+        assert_eq!(heat[&9].busy_since, Some(ticks * BUSY_TICK_MS));
         assert!((heat[&9].cores - 0.8).abs() < 1e-9);
     }
 
@@ -1499,6 +1545,82 @@ mod tests {
             HOT_CORES,
         );
         assert!(bad.is_empty());
+    }
+
+    fn heat_at(cores: f64) -> ProcessHeat {
+        ProcessHeat {
+            started: 7.0,
+            readings: Vec::new(),
+            cores,
+            busy_since: None,
+        }
+    }
+
+    #[test]
+    fn the_first_sample_waits_until_a_cool_tab_has_been_hidden_a_whole_tick() {
+        let tab = TabId::new("hidden");
+        let mut book = BusyBook::default();
+        assert_eq!(book.next_tick_at(), NextTick::Immediate);
+        book.hidden_since.insert(tab, 1_000);
+        assert_eq!(book.next_tick_at(), NextTick::At(1_000 + BUSY_TICK_MS));
+        assert!(!book.due(1_000 + BUSY_TICK_MS - 1));
+        assert!(book.due(1_000 + BUSY_TICK_MS));
+        book.heat.insert(PID, heat_at(COOL_CORES - 0.01));
+        assert_eq!(book.next_tick_at(), NextTick::At(1_000 + BUSY_TICK_MS));
+        book.last_tick_at = Some(500);
+        assert_eq!(book.next_tick_at(), NextTick::At(1_000 + BUSY_TICK_MS));
+        book.last_tick_at = Some(5_000);
+        assert_eq!(book.next_tick_at(), NextTick::At(5_000 + BUSY_TICK_MS));
+    }
+
+    #[test]
+    fn a_warm_renderer_keeps_the_regular_cadence() {
+        let mut book = BusyBook::default();
+        book.hidden_since.insert(TabId::new("hidden"), 1_000);
+        book.heat.insert(PID, heat_at(COOL_CORES));
+        assert_eq!(book.next_tick_at(), NextTick::Immediate);
+        assert!(book.due(1_000));
+        book.last_tick_at = Some(900);
+        assert_eq!(book.next_tick_at(), NextTick::At(900 + BUSY_TICK_MS));
+        book.ticking = true;
+        assert_eq!(book.next_tick_at(), NextTick::Idle);
+    }
+
+    #[test]
+    fn a_freshly_hidden_tab_is_noted_without_sampling_until_a_tick_has_passed() {
+        let world = World::new(1);
+        let tab = world.hidden[0].clone();
+        let now = ardia_state::store::now_ms() + 1;
+        {
+            let mut bridge = world.app.bridge.lock();
+            bridge.lifecycle.busy.last_tick_at = None;
+            bridge.lifecycle.busy.hidden_since.clear();
+        }
+        let state = world.app.store().snapshot();
+        assert!(world.app.begin_busy_tick(&state, now).is_none());
+        {
+            let bridge = world.app.bridge.lock();
+            let busy = &bridge.lifecycle.busy;
+            assert_eq!(busy.hidden_since.get(&tab), Some(&now));
+            assert_eq!(busy.last_tick_at, None);
+            assert!(!busy.ticking);
+            assert_eq!(busy.next_tick_at(), NextTick::At(now + BUSY_TICK_MS));
+        }
+        assert!(
+            world
+                .app
+                .begin_busy_tick(&state, now + BUSY_TICK_MS - 1)
+                .is_none()
+        );
+        assert!(
+            world
+                .app
+                .begin_busy_tick(&state, now + BUSY_TICK_MS)
+                .is_some()
+        );
+        let busy = &world.app.bridge.lock().lifecycle.busy;
+        assert!(busy.ticking);
+        assert_eq!(busy.last_tick_at, Some(now + BUSY_TICK_MS));
     }
 
     #[test]
