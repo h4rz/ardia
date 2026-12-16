@@ -2,33 +2,142 @@ pub use ardia_state::control_scope::*;
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
+    use regex::Regex;
+
     const KNOWN_PROCESS_WIDE: &[&str] = &[
+        "app_icon_choice.rs APPEARANCE_CHANGES",
+        "app_icon_choice.rs CURRENT_STATE",
+        "app_icon_choice.rs ICON_STYLE_CHANGES",
+        "app_icon_choice.rs LAUNCH_ICON",
+        "app_icon_choice.rs PREPARED",
+        "app_icon_choice.rs PREVIEWS",
+        "app_icon_choice.rs REGISTERS_WITH_LAUNCH_SERVICES",
+        "app_icon_choice.rs SCRATCH_INSTANCE",
+        "app_icon_choice.rs WATCHING",
+        "app_icon_theme.rs ACTIVE_THEME",
         "app_icons.rs PATHS",
+        "app_icons.rs PIDS",
+        "automation_rules.rs SLOTS",
+        "automations.rs CONNECTING",
         "bookmark_engine.rs READ",
+        "boot.rs LINUX_WAYLAND_LAUNCH",
+        "boot.rs RESTORED_BACKUP_DAYS",
+        "boot.rs SCHEDULED",
+        "boot.rs WINDOWS_REALIGNED_TO_AUTO_HIDE_TABS",
+        "child_cpu.rs KNOWN",
+        "child_cpu.rs KNOWN_GPU",
+        "config_problems.rs NEXT_ID",
         "control_events/regressions.rs NEXT",
+        "control_ops/air_traffic.rs COUNTER",
         "control_ops/logpoints.rs NEXT_ID",
         "control_ops/logpoints.rs RETAINED_MAP_BYTES",
+        "control_peer.rs NULL_RELEASES",
+        "control_peer.rs RUNNER_SCANS",
+        "control_peer.rs SCANS",
         "control_scope.rs NEXT_SCOPE",
         "control_signals.rs APP_ACTIVE",
         "control_signals.rs ASLEEP",
         "control_workspace.rs LAST_USAGE_READ",
+        "coordinator.rs QUIT_ATTEMPTS",
+        "engine_cli_counts.rs SEEN",
+        "handoff.rs NEXT",
         "import.rs FOLDER_SAVES",
+        "ipc.rs CONNECTIONS",
+        "ipc.rs STAGED",
+        "ipc_pipe.rs CONNECTIONS",
+        "ipc_wire.rs REQUESTS",
+        "launch_journey.rs OVER",
+        "launch_journey.rs WATCHING",
         "library_actions.rs DOWNLOAD_FLOWS",
         "link_sources.rs SENDERS",
+        "links.rs NEXT_LAUNCH",
+        "little_handoff.rs BACKGROUND",
+        "little_handoff.rs DEPARTURES",
         "meadow.rs EVENTS",
+        "middle_click_autoscroll.rs WARNED_UNKEPT",
+        "mouse_gestures.rs ENABLED",
+        "mouse_shortcuts.rs HELD",
+        "mouse_shortcuts.rs PRESSES",
+        "native_messaging.rs RESYNC_QUEUED",
+        "new_tab_links_routes.rs NEXT",
+        "notifications_freedesktop.rs NEXT_ACTION",
+        "notifications_freedesktop.rs NEXT_PORTAL_ID",
+        "notifications_freedesktop.rs NEXT_WITHDRAWAL",
+        "ntp_extras.rs NEXT_SUGGEST",
         "os_secrets/secret_service.rs RETIRED_SERVICES",
+        "password_app_pairing.rs NEXT",
+        "password_saving_tests.rs BENCHES",
         "plugins/official.rs TREE_HASHES",
         "plugins/official.rs VERIFIED_STAMPS",
+        "plugins/v3/event_journal.rs TMP_SEQ",
+        "plugins/v3/host/mod.rs RUNTIMES",
+        "plugins/v3/host/storage.rs TEMP_SEQ",
+        "plugins/v3/pillars_shared.rs GENERATIONS",
+        "power_up.rs EXITING",
+        "power_up.rs RENDERERS_MADE",
+        "race_lab/mod.rs REPLAYS",
+        "race_lab/off_main.rs FAILS_LEFT",
+        "race_lab/off_main.rs FAIL_TRIES",
+        "race_lab/off_main.rs LATE_OPEN",
+        "race_lab/off_main.rs LATE_STARTED",
+        "race_lab/off_main.rs MOVED",
+        "race_lab/off_main.rs QUEUE_DRAWN",
+        "race_lab/off_main.rs QUEUE_MOST",
+        "race_lab/off_main.rs QUEUE_NOW",
+        "race_lab/off_main.rs QUEUE_OPEN",
+        "scroll_bars.rs THIN",
+        "scroll_zoom.rs ENABLED",
+        "scroll_zoom.rs TRACKPADS",
+        "scroll_zoom.rs USER_ZOOMS",
+        "shutdown_watchdog.rs STATE",
+        "synthetic_input/native_view.rs COMPLETED",
+        "system_permissions.rs TOLD_ABOUT_LOCATION",
+        "system_permissions.rs TOLD_ABOUT_NOTIFICATIONS",
+        "system_probe/linux_login.rs LINUX_AUTOSTART_TEMP_SEQ",
+        "system_probe/mod.rs COLD_PROBES",
+        "system_probe/mod.rs FIRST_PROBES",
+        "system_probe/mod.rs PREWARM_PROBING",
+        "system_probe/mod.rs RACE_PROBING",
+        "system_probe/mod.rs RACE_VALUE",
+        "system_probe/mod.rs REPROBE_RACE_ENTERED",
+        "system_probe/mod.rs REPROBE_RACE_VALUE",
+        "system_probe/mod.rs REPROBE_VALUE",
+        "system_probe/mod.rs SCRATCH_INSTANCE",
+        "system_probe/mod.rs STALE_VALUE",
+        "system_probe/mod.rs WARM_PROBES",
+        "system_setup.rs PROBING",
+        "telemetry_events.rs LAUNCH_SENT",
+        "telemetry_events.rs STARTED_AT",
         "telemetry_events.rs TOOLBAR_SHOWN",
+        "theme_preset_counts.rs EDITED",
+        "theme_preset_counts.rs RESET",
+        "updater.rs RETRIES_STOPPED",
         "webkit/autofill.rs BOOK",
+        "webkit/downloads.rs TICK_QUEUED",
         "webkit/logins.rs BOOK",
         "webkit/media.rs BOOK",
+        "webkit/notification_hub.rs PENDING",
+        "webkit/notification_hub.rs REGISTERED",
         "webkit/notifications.rs BOOK",
+        "webkit/page.rs DEFAULT_ZOOM",
+        "webkit/page.rs FRAUD_WARNINGS",
+        "webkit/page.rs NEXT_GENERATION",
+        "webkit/page_events.rs MAP",
         "webkit/page_safety.rs HISTORY_HOOKS",
+        "webkit/page_safety.rs JOBS",
+        "webkit/passkeys.rs REQUESTING",
+        "webkit/retiring.rs NEXT_OWNER",
         "webkit/retiring.rs RETIRED",
         "webkit/site_answers.rs BOOK",
         "webkit/site_data.rs BOOK",
+        "webkit/site_data.rs BOOK",
+        "webkit/site_gate.rs WATCHING",
         "webkit/site_settings.rs BOOK",
+        "webkit/telemetry.rs ALLOWED",
+        "window_occlusion.rs FOCUSES",
+        "window_roles.rs HOOKED",
     ];
 
     fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -45,17 +154,35 @@ mod tests {
         }
     }
 
+    fn type_definitions(files: &[(std::path::PathBuf, String)]) -> HashMap<&str, &str> {
+        let alias =
+            Regex::new(r"(?m)^\s*(?:pub(?:\([^)]+\))? )?type (\w+)(?:<[^=]*>)?\s*=\s*([^;]+);")
+                .unwrap();
+        let tuple = Regex::new(r"(?m)^\s*(?:pub(?:\([^)]+\))? )?struct (\w+)(\(.*\));").unwrap();
+        let mut definitions = HashMap::new();
+        for (_, text) in files {
+            for captures in alias.captures_iter(text).chain(tuple.captures_iter(text)) {
+                let (_, [name, body]) = captures.extract();
+                definitions.insert(name, body);
+            }
+        }
+        definitions
+    }
+
     fn process_wide_collections(root: &std::path::Path) -> Vec<String> {
         let webkit = root.join("../../ardia-webkit/src");
         let state = root.join("../../ardia-state/src");
         let mut files = vec![state.join("control_scope.rs")];
         sources(root, &mut files);
         sources(&webkit, &mut files);
+        files.sort();
+        let files: Vec<_> = files
+            .into_iter()
+            .filter_map(|path| std::fs::read_to_string(&path).ok().map(|text| (path, text)))
+            .collect();
+        let definitions = type_definitions(&files);
         let mut found = Vec::new();
-        for file in files {
-            let Ok(text) = std::fs::read_to_string(&file) else {
-                continue;
-            };
+        for (file, text) in &files {
             let relative = if let Ok(path) = file.strip_prefix(&webkit) {
                 std::path::Path::new("webkit").join(path)
             } else if let Ok(path) = file.strip_prefix(&state) {
@@ -64,8 +191,17 @@ mod tests {
                 file.strip_prefix(root).unwrap().to_owned()
             };
             let relative = relative.to_string_lossy().replace('\\', "/");
-            let control_file = relative.starts_with("control_") || relative == "ipc.rs";
-            for line in text.lines() {
+            let mut thread_local_depth: usize = 0;
+            for line in text.lines().map(str::trim_start) {
+                if thread_local_depth > 0
+                    || line.starts_with("thread_local!")
+                    || line.starts_with("std::thread_local!")
+                {
+                    thread_local_depth += line.matches('{').count();
+                    thread_local_depth =
+                        thread_local_depth.saturating_sub(line.matches('}').count());
+                    continue;
+                }
                 let Some(rest) = ["pub(crate) static ", "pub static ", "static "]
                     .iter()
                     .find_map(|lead| line.strip_prefix(lead))
@@ -75,6 +211,14 @@ mod tests {
                 let Some((name, ty)) = rest.split_once(':') else {
                     continue;
                 };
+                let declared = ty.split_once('=').map_or(ty, |(ty, _)| ty);
+                let mut ty = declared.to_owned();
+                for word in declared.split(|c: char| !c.is_alphanumeric() && c != '_') {
+                    if let Some(body) = definitions.get(word) {
+                        ty.push(' ');
+                        ty.push_str(body);
+                    }
+                }
                 let collection = [
                     "HashMap<",
                     "BTreeMap<",
@@ -85,15 +229,14 @@ mod tests {
                 ]
                 .iter()
                 .any(|kind| ty.contains(kind));
-                let immutable_lazy = ty.contains("LazyLock<")
+                let atomic = ty.contains("Atomic");
+                let immutable_lazy = (ty.contains("LazyLock<") || ty.contains("OnceLock<"))
                     && !ty.contains("Mutex<")
                     && !ty.contains("RwLock<")
                     && !ty.contains("RefCell<")
                     && !ty.contains("Cell<")
-                    && !ty.contains("Atomic");
-                let control_atomic = control_file && ty.contains("Atomic");
-                if ((collection && !immutable_lazy) || control_atomic) && !ty.contains("PerScope<")
-                {
+                    && !atomic;
+                if ((collection && !immutable_lazy) || atomic) && !ty.contains("PerScope<") {
                     found.push(format!("{relative} {}", name.trim()));
                 }
             }
@@ -106,18 +249,19 @@ mod tests {
     fn process_wide_state_is_per_scope_or_belongs_to_the_coordinator() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let found = process_wide_collections(&root);
-        let added: Vec<&String> = found
-            .iter()
-            .filter(|f| !KNOWN_PROCESS_WIDE.contains(&f.as_str()))
-            .collect();
+        let mut gone = KNOWN_PROCESS_WIDE.to_vec();
+        let mut added = Vec::new();
+        for entry in &found {
+            if let Ok(index) = gone.binary_search(&entry.as_str()) {
+                gone.remove(index);
+            } else {
+                added.push(entry);
+            }
+        }
         assert!(
             added.is_empty(),
             "process-wide state is shared by every test in the binary, so parallel tests see each other's entries: {added:?}. Keep per-coordinator state in coordinator::Bridge and control state in control_scope::PerScope"
         );
-        let gone: Vec<&&str> = KNOWN_PROCESS_WIDE
-            .iter()
-            .filter(|known| !found.iter().any(|f| f == *known))
-            .collect();
         assert!(
             gone.is_empty(),
             "these are no longer process-wide, so take them off KNOWN_PROCESS_WIDE: {gone:?}"
