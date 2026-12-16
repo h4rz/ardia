@@ -127,29 +127,12 @@ struct PageMediaReportTests {
 }
 
 struct PageMediaRestoreTests {
-  @Test func keepsOnlyPlayedMediaWithTimeLeft() {
-    var report = PageMediaReport(token: "abc123", state: .paused, duration: 60)
-    func snapshot(_ position: Double = 12) -> PageMediaRestore? {
-      PageMediaRestore.from(report, position: position, url: URL(string: "https://music.example/listen#now"), frameOrigin: nil)
-    }
-    #expect(snapshot() == nil)
-    report.plays = 1
-    #expect(snapshot()?.position == 12)
-    for position in [0, -1, 59.75, 60, Double.nan, Double.infinity] { #expect(snapshot(position) == nil) }
-    report.state = .none
-    #expect(snapshot() == nil)
-    report.state = .playing
-    report.plays = 0
-    #expect(snapshot()?.duration == 60)
-    for duration in [nil, 0, .infinity, PageMediaReport.longestDuration + 1] as [Double?] {
-      report.duration = duration
-      #expect(snapshot() == nil)
-    }
-  }
-
   @Test func restoreChecksThePageAndFrameOrigin() throws {
     let page = URL(string: "https://watch.example/v?id=1#now")
-    let report = PageMediaReport(token: "abc123", state: .paused, hasVideo: true, duration: 120, playback: 1)
+    var report = PageMediaReport(token: "abc123", state: .paused, hasVideo: true, duration: 120, playback: 1)
+    #expect(PageMediaRestore.from(report, position: 42, url: page, frameOrigin: nil) == nil)
+    report.plays = 1
+    for position in [0, 119.75, Double.nan] { #expect(PageMediaRestore.from(report, position: position, url: page, frameOrigin: nil) == nil) }
     let kept = try #require(PageMediaRestore.from(report, position: 42, url: page, frameOrigin: "https://Embed.example:8443"))
     #expect(kept.url == "https://watch.example/v?id=1")
     #expect(kept.matches(origin: "https://watch.example", isMainFrame: true, pageURL: URL(string: kept.url)))

@@ -1,6 +1,8 @@
 import Foundation
 
 public struct PageMediaRestore: Equatable, Sendable {
+  public static let handlerName = "ardiaMediaRestore"
+
   public let url: String
   public let position: Double
   public let duration: Double
@@ -8,7 +10,7 @@ public struct PageMediaRestore: Equatable, Sendable {
   public let frameOrigin: String?
 
   public static func played(_ report: PageMediaReport) -> Bool {
-    report.plays > 0 || report.playback > 0 || report.state == .playing
+    report.plays > 0 || report.state == .playing
   }
 
   public static func from(_ report: PageMediaReport, position: Double, url: URL?, frameOrigin: String?) -> PageMediaRestore? {
@@ -27,9 +29,7 @@ public struct PageMediaRestore: Equatable, Sendable {
     guard let text, text.utf8.count <= 4096, let parts = URLComponents(string: text),
           let scheme = parts.scheme?.lowercased(), scheme == "https" || scheme == "http",
           let host = parts.host?.lowercased(), !host.isEmpty, parts.user == nil, parts.password == nil else { return nil }
-    let port = parts.port ?? 0
-    let base = "\(scheme)://\(host)"
-    return port == 0 || port == (scheme == "https" ? 443 : 80) ? base : "\(base):\(port)"
+    return SitePermissions.origin(scheme: scheme, host: host, port: parts.port ?? 0)
   }
 
   public func matchesURL(_ pageURL: URL?) -> Bool {
@@ -42,27 +42,25 @@ public struct PageMediaRestore: Equatable, Sendable {
   }
 
   public var answer: [String: Any] {
-    ["url": url, "position": position, "duration": duration, "hasVideo": hasVideo]
+    ["position": position, "duration": duration, "hasVideo": hasVideo]
   }
 
   public static let script = """
   (() => {
-    const channel = window.webkit?.messageHandlers?.ardiaMediaRestore;
+    const channel = window.webkit?.messageHandlers?.\(handlerName);
     if (!channel) return;
     const post = channel.postMessage.bind(channel);
+    const page = () => location.href.split("#")[0];
     const stop = new AbortController();
-    let answer, seeks = 0;
+    let answer, asked, seeks = 0;
     const finish = () => { answer = null; stop.abort(); };
     const onMedia = async ({ type, target: el }) => {
-      if (!(el instanceof HTMLMediaElement) || (!answer && type !== "loadedmetadata")) return;
-      answer ??= post({ type: "hello" }).catch(() => null);
+      if (!(el instanceof HTMLMediaElement) || (!answer && type !== "loadedmetadata" && type !== "durationchange")) return;
+      if (!answer) { asked = page(); answer = post({ type: "hello" }).catch(() => null); }
       const target = await answer;
       if (stop.signal.aborted) return;
-      if (!target) return finish();
-      const { url, position, duration, hasVideo } = target;
-      try {
-        if (window.top.location.href.split("#")[0] !== url) return finish();
-      } catch (_) {}
+      if (!target || page() !== asked) return finish();
+      const { position, duration, hasVideo } = target;
       if (hasVideo !== (el instanceof HTMLVideoElement) || !Number.isFinite(el.duration) ||
           position >= el.duration - 0.25 || Math.abs(el.duration - duration) > Math.max(5, duration * 0.05)) return;
       const reached = () => !el.seeking && Math.abs(el.currentTime - position) <= Math.min(1, position / 4);
@@ -80,18 +78,9 @@ public struct PageMediaRestore: Equatable, Sendable {
       finish();
       post({ type: "done" }).catch(() => {});
     };
-    const wire = (root) => {
-      for (const type of ["loadedmetadata", "progress", "canplay", "seeked"]) {
-        root.addEventListener(type, onMedia, { capture: true, passive: true, signal: stop.signal });
-      }
-    };
-    wire(document);
-    const attach = Element.prototype.attachShadow;
-    Element.prototype.attachShadow = function (init) {
-      const root = attach.call(this, init);
-      if (!stop.signal.aborted) wire(root);
-      return root;
-    };
+    for (const type of ["loadedmetadata", "durationchange", "progress", "canplay", "seeked"]) {
+      document.addEventListener(type, onMedia, { capture: true, passive: true, signal: stop.signal });
+    }
   })();
   """
 }

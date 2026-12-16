@@ -5657,8 +5657,9 @@ titles and phrases that post links instead.
   the Incognito side changes and the new side has no media, the old side's card is dropped at once instead of fading.
   Media pages are kept live by `PageMediaRetention`: every playing and Picture in Picture page, firmly, past the page
   limit and through memory pressure; the two most recently paused ones for 10 minutes, and memory pressure discards
-  those. When iPhone discards a tab, `WebMedia` remembers where playback left off so `PageMediaRestore` can seek
-  matching media on the same page back to that position and leave it paused, even after another discard before Play.
+  those. When iPhone discards a tab whose media was played, `WebMedia` remembers in memory where it left off so
+  `PageMediaRestore` can seek matching media on the same page back there without playing it, even after another
+  discard before Play; playing it again or leaving for another URL forgets it.
   The simulator has no
   Picture in Picture, so its button doesn't show there; `-ArdiaShowPictureInPictureButton YES` lays it out in lab
   builds.

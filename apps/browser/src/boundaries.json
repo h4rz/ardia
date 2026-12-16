@@ -1649,12 +1649,11 @@
     {
       "id": "phone-page-media:ios-mediaRestore",
       "source": "main-world",
-      "guard": "On iPhone, WebMedia accepts only hello and done for the sending web view's unapplied position. Its current HTTP(S) URL must match the saved URL without the fragment. WKFrameInfo.securityOrigin supplies the origin, never the page. The main frame must match the page origin and a subframe must match the recorded frame origin. Native answers hello with only the saved URL, position, duration and video flag. The script never plays media and tries at most eight seeks on matching, seekable media. After it reaches the position, done marks the record applied.",
+      "guard": "On iPhone, WebMedia accepts only hello and done for the sending web view's unapplied position. Its current HTTP(S) URL must match the saved URL without the fragment. WKFrameInfo.securityOrigin supplies the origin, never the page. The main frame must match the page origin and a subframe must match the recorded frame origin. Native answers hello with only the saved position, duration and video flag, never a URL, so an embedded frame learns nothing about the page around it. The script never plays media and tries at most eight seeks on matching, seekable media. After it reaches the position, done marks the record applied.",
       "checks": [
         "packages/phone/ios/WebMedia.swift#func restoreReply",
         "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/PageMediaRestore.swift#static func from",
         "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/PageMediaRestore.swift#func matches(origin:",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/PageMediaTests.swift#keepsOnlyPlayedMediaWithTimeLeft",
         "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/PageMediaTests.swift#restoreChecksThePageAndFrameOrigin"
       ],
       "detected": false

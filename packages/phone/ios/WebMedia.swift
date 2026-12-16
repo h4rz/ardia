@@ -109,7 +109,7 @@ final class WebMedia {
 
   func attach(to controller: WKUserContentController) {
     controller.add(WebMediaMessages(media: self), contentWorld: .page, name: PageMediaScript.handlerName)
-    controller.addScriptMessageHandler(WebMediaRestoreMessages(media: self), contentWorld: .page, name: "ardiaMediaRestore")
+    controller.addScriptMessageHandler(WebMediaRestoreMessages(media: self), contentWorld: .page, name: PageMediaRestore.handlerName)
   }
 
   private func origin(_ frame: WKFrameInfo) -> String {
@@ -118,7 +118,7 @@ final class WebMedia {
   }
 
   func discarded(_ pageID: String, url: URL?) {
-    if let frame = best(pageID), PageMediaRestore.played(frame.report) {
+    if let frame = frames[pageID]?.values.filter({ PageMediaRestore.played($0.report) }).max(by: { $0.updatedAt < $1.updatedAt }) {
       let snapshot = PageMediaRestore.from(frame.report, position: frame.position, url: url, frameOrigin: origin(frame.frame))
       restores[pageID] = snapshot.map { ($0, false) }
     } else {
@@ -215,6 +215,7 @@ final class WebMedia {
     let now = ProcessInfo.processInfo.systemUptime
     let before = best(pageID)
     remember(report.token, frame: frame, pageID: pageID)
+    if restores[pageID]?.applied == true, PageMediaRestore.played(report) { restores[pageID] = nil }
     catchUp(report.token, keepsPlaying: report.keepsPlaying, pageID: pageID)
     var pageFrames = frames[pageID] ?? [:]
     let previous = pageFrames[report.token]
