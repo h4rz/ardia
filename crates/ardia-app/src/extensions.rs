@@ -655,6 +655,23 @@ pub struct SidePanelEntry {
     pub sync_queued: bool,
 }
 
+fn side_panel_open(
+    entry: Option<&SidePanelEntry>,
+    page: Option<&TabId>,
+    extension_id: &str,
+    counter: &mut u64,
+) -> (bool, u64) {
+    let reopening = entry.is_none_or(|panel| panel.extension_id != extension_id);
+    if let Some(panel) = entry
+        && !panel.hidden
+        && page.is_none_or(|tab| !panel.closed_tabs.contains(tab))
+    {
+        return (reopening, panel.opened);
+    }
+    *counter = counter.wrapping_add(1);
+    (reopening, *counter)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PopupEntry {
     pub extension_id: String,
@@ -1784,21 +1801,13 @@ impl AppCoordinator {
     fn open_side_panel(&self, window: &WindowId, page: Option<TabId>, extension_id: &str) {
         let (reopening, opened) = {
             let mut bridge = self.bridge.lock();
-            let entry = bridge.side_panels.get(window);
-            let reopening = entry.is_none_or(|panel| panel.extension_id != extension_id);
-            let visible = entry.filter(|panel| {
-                !panel.hidden
-                    && page
-                        .as_ref()
-                        .is_none_or(|tab| !panel.closed_tabs.contains(tab))
-            });
-            let opened = if let Some(panel) = visible {
-                panel.opened
-            } else {
-                bridge.side_panel_opens = bridge.side_panel_opens.wrapping_add(1);
-                bridge.side_panel_opens
-            };
-            (reopening, opened)
+            let bridge = &mut *bridge;
+            side_panel_open(
+                bridge.side_panels.get(window),
+                page.as_ref(),
+                extension_id,
+                &mut bridge.side_panel_opens,
+            )
         };
         if reopening {
             self.shut_side_panel(window);
@@ -2680,6 +2689,28 @@ mod tests {
     use super::*;
     #[cfg(unix)]
     use ardia_engine::BrowserEngine;
+
+    #[test]
+    fn only_opening_a_panel_that_was_not_visible_advances_the_counter() {
+        let tab = TabId::new("page");
+        let mut counter = 7;
+        let mut open = |entry: Option<&SidePanelEntry>, extension: &str| {
+            side_panel_open(entry, Some(&tab), extension, &mut counter)
+        };
+        let mut panel = SidePanelEntry {
+            extension_id: "first".into(),
+            opened: 3,
+            ..SidePanelEntry::default()
+        };
+        assert_eq!(open(None, "first"), (true, 8));
+        assert_eq!(open(Some(&panel), "second"), (true, 3));
+        assert_eq!(open(Some(&panel), "first"), (false, 3));
+        panel.hidden = true;
+        assert_eq!(open(Some(&panel), "first"), (false, 9));
+        panel.hidden = false;
+        panel.closed_tabs.insert(tab.clone());
+        assert_eq!(open(Some(&panel), "first"), (false, 10));
+    }
 
     fn queued_extension_confirmation(enabled: Option<bool>, retry_succeeds: Option<bool>) {
         use ardia_state::actions::Action;
