@@ -139,13 +139,15 @@ struct CoreRuntimeTests {
     let scratch = try Scratch()
     defer { scratch.remove() }
     let (runtime, _) = await scratch.openRuntime()
-    let omnibox = LiveOmnibox(runtime: runtime)
     let now = Date().unixMilliseconds
     let tabId = try #require(try runtime.apply(.open(url: "https://swift.org/", isPrivate: false, fromAnotherApp: false), nowMs: 1).selectedId)
     _ = try await runtime.commitNavigation(
       CoreNavigationCommit(
         tabId: tabId, navigationId: 1, url: "https://swift.org/", title: "Swift", faviconUrl: nil, transition: .typed, canGoBack: false,
         canGoForward: false, committedMs: now))
+    await runtime.close()
+    let (reopened, _) = await scratch.openRuntime()
+    let omnibox = LiveOmnibox(runtime: reopened)
     #expect(omnibox.classify("swift.org") == .url("https://swift.org/") || omnibox.classify("swift.org").isURL)
     let options = OmniboxSuggestOptions(limit: 8, nowMs: now)
     let result = try await omnibox.suggest("swif", options: options)
@@ -156,7 +158,7 @@ struct CoreRuntimeTests {
       return try await omnibox.suggest("swift", options: OmniboxSuggestOptions(limit: 8, nowMs: 1))
     }
     await #expect(throws: ArdiaShell.CoreError.cancelled) { try await cancelled.value }
-    await runtime.close()
+    await reopened.close()
     #expect(omnibox.suggestWarm("swif", options: options) == nil)
   }
 
