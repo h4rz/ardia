@@ -342,7 +342,12 @@ pub fn warm_seeds_json(seeds: &[MaskSeed]) -> Vec<u8> {
     serde_json::to_vec(&rows).unwrap_or_default()
 }
 
+static WARMING: OnceLock<()> = OnceLock::new();
+
 pub fn warm_from_last_launch(data_dir: &std::path::Path) {
+    if WARMING.set(()).is_err() {
+        return;
+    }
     let dir = ardia_state::DataDir::new(data_dir);
     let _ = std::thread::Builder::new()
         .name("ardia-symbol-warm".into())

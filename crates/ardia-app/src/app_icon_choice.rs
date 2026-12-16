@@ -33,91 +33,35 @@ pub const DEFAULT_ARTWORK: &[u8] = include_bytes!(concat!(
     "/resources/AppIcon.appiconset/icon_128x128_2x.png"
 ));
 
+const fn variant(
+    id: &'static str,
+    name: &'static str,
+    flat: bool,
+    artwork: Option<&'static [u8]>,
+) -> Variant {
+    Variant {
+        id,
+        name,
+        flat,
+        artwork,
+    }
+}
+
 pub const VARIANTS: [Variant; 14] = [
-    Variant {
-        id: "default",
-        name: "Default",
-        flat: false,
-        artwork: None,
-    },
-    Variant {
-        id: "midnight",
-        name: "Midnight",
-        flat: false,
-        artwork: art!("midnight"),
-    },
-    Variant {
-        id: "daylight",
-        name: "Daylight",
-        flat: false,
-        artwork: art!("daylight"),
-    },
-    Variant {
-        id: "plum",
-        name: "Plum",
-        flat: false,
-        artwork: art!("plum"),
-    },
-    Variant {
-        id: "ocean",
-        name: "Ocean",
-        flat: false,
-        artwork: art!("ocean"),
-    },
-    Variant {
-        id: "mono",
-        name: "Mono",
-        flat: false,
-        artwork: art!("mono"),
-    },
-    Variant {
-        id: "noir",
-        name: "Noir",
-        flat: false,
-        artwork: art!("noir"),
-    },
-    Variant {
-        id: "default-flat",
-        name: "Default",
-        flat: true,
-        artwork: art!("default-flat"),
-    },
-    Variant {
-        id: "midnight-flat",
-        name: "Midnight",
-        flat: true,
-        artwork: art!("midnight-flat"),
-    },
-    Variant {
-        id: "daylight-flat",
-        name: "Daylight",
-        flat: true,
-        artwork: art!("daylight-flat"),
-    },
-    Variant {
-        id: "plum-flat",
-        name: "Plum",
-        flat: true,
-        artwork: art!("plum-flat"),
-    },
-    Variant {
-        id: "ocean-flat",
-        name: "Ocean",
-        flat: true,
-        artwork: art!("ocean-flat"),
-    },
-    Variant {
-        id: "mono-flat",
-        name: "Mono",
-        flat: true,
-        artwork: art!("mono-flat"),
-    },
-    Variant {
-        id: "noir-flat",
-        name: "Noir",
-        flat: true,
-        artwork: art!("noir-flat"),
-    },
+    variant("default", "Default", false, None),
+    variant("midnight", "Midnight", false, art!("midnight")),
+    variant("daylight", "Daylight", false, art!("daylight")),
+    variant("plum", "Plum", false, art!("plum")),
+    variant("ocean", "Ocean", false, art!("ocean")),
+    variant("mono", "Mono", false, art!("mono")),
+    variant("noir", "Noir", false, art!("noir")),
+    variant("default-flat", "Default", true, art!("default-flat")),
+    variant("midnight-flat", "Midnight", true, art!("midnight-flat")),
+    variant("daylight-flat", "Daylight", true, art!("daylight-flat")),
+    variant("plum-flat", "Plum", true, art!("plum-flat")),
+    variant("ocean-flat", "Ocean", true, art!("ocean-flat")),
+    variant("mono-flat", "Mono", true, art!("mono-flat")),
+    variant("noir-flat", "Noir", true, art!("noir-flat")),
 ];
 
 pub fn checked(saved: Option<&str>) -> &'static str {
@@ -203,7 +147,6 @@ pub fn preview(id: &str) -> Option<Arc<gpui::Image>> {
 }
 
 pub fn warm_previews() {
-    let _ = preview("default");
     let carried = crate::counted::carried();
     let _ = std::thread::Builder::new()
         .name("ardia-icon-previews".into())
@@ -420,7 +363,8 @@ mod platform {
         BundleIconWriter, BundleIdentity, IconDisk, IconIdentity, IconProbe, Pick, Planned,
         Registration, Turn, WRITTEN_KEY,
     };
-    use crate::dock_default::{DefaultDock, LaunchIcon};
+    use crate::dock_default::{DefaultDock, DockDraws, LaunchIcon};
+    use ardia_theme::winter_icon::WinterIconThemeKey;
 
     fn defaults() -> Option<Retained<AnyObject>> {
         unsafe { msg_send![class!(NSUserDefaults), standardUserDefaults] }
@@ -1004,24 +948,48 @@ mod platform {
         }
     }
 
+    static DOCK_DRAWS: DockDraws = DockDraws::new();
+
     pub fn show(id: &str) {
+        let draw = DOCK_DRAWS.begin();
         LAUNCH_ICON.note_shown(id);
         match (id, LAUNCH_ICON.for_default()) {
             ("default", DefaultDock::LeaveUsersIcon) => {}
-            ("default", default_dock) => {
-                if let Some(bytes) = crate::app_icon_theme::theme_override_png(DOCK_ICON_PIXELS)
-                    && let Some(image) = image_from_png(&bytes)
-                {
-                    set_app_icon(Some(&image));
-                    return;
-                }
-                match default_dock {
-                    DefaultDock::LeaveUsersIcon => {}
-                    DefaultDock::Reset => set_app_icon(None),
-                    DefaultDock::BundleArtwork => set_app_icon(resource_icon().as_deref()),
-                }
-            }
+            ("default", default_dock) => match crate::app_icon_theme::active_theme_override() {
+                Some(key) => draw_tinted(key, default_dock, draw),
+                None => show_untinted(default_dock),
+            },
             _ => set_app_icon(image_of(id).as_deref()),
+        }
+    }
+
+    fn show_untinted(default_dock: DefaultDock) {
+        match default_dock {
+            DefaultDock::LeaveUsersIcon => {}
+            DefaultDock::Reset => set_app_icon(None),
+            DefaultDock::BundleArtwork => set_app_icon(resource_icon().as_deref()),
+        }
+    }
+
+    fn draw_tinted(key: WinterIconThemeKey, fallback: DefaultDock, draw: u64) {
+        let carried = crate::counted::carried();
+        let drawing = std::thread::Builder::new()
+            .name("ardia-dock-icon".into())
+            .spawn(move || {
+                let _counting = carried.enter();
+                let png = crate::app_icon_theme::themed_icon_png(key, DOCK_ICON_PIXELS);
+                dispatch2::DispatchQueue::main().exec_async(move || {
+                    if !DOCK_DRAWS.is_latest(draw) {
+                        return;
+                    }
+                    match png.as_deref().and_then(image_from_png) {
+                        Some(image) => set_app_icon(Some(&image)),
+                        None => show_untinted(fallback),
+                    }
+                });
+            });
+        if drawing.is_err() {
+            show_untinted(fallback);
         }
     }
 

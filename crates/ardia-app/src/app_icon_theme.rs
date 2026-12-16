@@ -162,8 +162,7 @@ pub(crate) fn active_theme_preview_png(side: u32) -> Option<Vec<u8>> {
 }
 
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn theme_override_png(size: u32) -> Option<Vec<u8>> {
-    let key = active_theme_override()?;
+pub(crate) fn themed_icon_png(key: WinterIconThemeKey, size: u32) -> Option<Vec<u8>> {
     ardia_ui::winter_icon::rasterize_themed_mac_icon_png(key.accent(), key.dark, size)
 }
 
@@ -575,11 +574,11 @@ mod tests {
             && !restyles_icons(platform_icon_theme().as_deref())
             && platform_bundle_icon_name().as_deref() != Some(DEV_BUNDLE_ICON)
         {
-            assert_eq!(
-                active_theme_override(),
-                Some(WinterIconThemeKey::from_rgba(plum, true))
-            );
-            let dock_png = theme_override_png(128).expect("dock override png");
+            let key = active_theme_override();
+            assert_eq!(key, Some(WinterIconThemeKey::from_rgba(plum, true)));
+            let dock_png = key
+                .and_then(|key| themed_icon_png(key, 128))
+                .expect("dock override png");
             assert!(dock_png.starts_with(b"\x89PNG"));
         }
     }

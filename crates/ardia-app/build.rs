@@ -97,6 +97,7 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
+    println!("cargo:rustc-link-arg-bin=ardia=-Wl,-exported_symbol,__mh_execute_header");
     if let Ok(framework) = env::var("ARDIA_LINK_CHROMIUM_FRAMEWORK")
         && !framework.is_empty()
         && Path::new(&framework).is_file()
