@@ -94,6 +94,7 @@ test("both ubo.sh copies ship the same list fixes and run them on every compile"
     assert.match(script, /"µb\.compileFilters = function\(rawText, details = \{\}\) \{\\n"\n\s+"    rawText = µb\.ardiaWithListFixes\(rawText, details\.assetKey\);\\n"\)/, name);
     assert.match(script, /compiledMagic: 174,/, `${name}: cached lists recompile with the fixes`);
     assert.match(script, /selfieMagic: 174,/, `${name}: the engine selfie is rebuilt with the fixes`);
+    assert.match(script, /"_locales".*"messages\.json".*__MSG_.*manifest = localize\(manifest\)/s, `${name}: manifest placeholders use the default locale`);
     assert.match(script, new RegExp(`^UBO_PATCH="${UBO_PATCHES[name]}"$`, "m"), `${name}: vendored copies get re-patched`);
   }
 });

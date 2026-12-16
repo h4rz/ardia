@@ -29,15 +29,28 @@ if ! installed; then
   mv "$ubo/unzip/uBlock0.chromium" "$ubo/ext.new"
   rm -rf "$ubo/unzip"
   python3 -I - "$ubo/ext.new" "$UBO_KEY" "$UBO_PATCH" <<'PY'
-import json, os, sys
+import json, os, re, sys
 ext, key, level = sys.argv[1], sys.argv[2], sys.argv[3]
 path = os.path.join(ext, "manifest.json")
 manifest = json.load(open(path))
-if manifest["description"] != "__MSG_extShortDesc__":
-    sys.exit("ubo.sh: manifest.json no longer describes itself as __MSG_extShortDesc__")
-messages_path = os.path.join(ext, "_locales", manifest["default_locale"], "messages.json")
-messages = json.load(open(messages_path, encoding="utf-8"))
-manifest["description"] = messages["extShortDesc"]["message"]
+locale = manifest["default_locale"]
+messages_path = os.path.join(ext, "_locales", locale, "messages.json")
+messages = {name.lower(): entry for name, entry in json.load(open(messages_path, encoding="utf-8")).items()}
+
+def localize(value):
+    if isinstance(value, dict):
+        return {k: localize(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [localize(item) for item in value]
+    match = re.fullmatch(r"__MSG_([a-zA-Z0-9_@]+)__", value) if isinstance(value, str) else None
+    if not match:
+        return value
+    try:
+        return messages[match[1].lower()]["message"]
+    except KeyError:
+        sys.exit(f"ubo.sh: manifest.json uses {value} but _locales/{locale}/messages.json has no such message")
+
+manifest = localize(manifest)
 manifest["key"] = key
 manifest["version_name"] = manifest["version"]
 manifest["version"] = f"{manifest['version']}.{level}"
