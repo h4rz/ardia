@@ -367,6 +367,7 @@ impl AppCoordinator {
         }
         self.reconcile_runs
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.take_dirty();
         let state = self.store().snapshot();
         self.apply_link_keys(&state, &engine);
         self.apply_selection_search(&state, engine.as_ref());
@@ -2655,6 +2656,17 @@ impl AppCoordinator {
         self.bind_tab_in(tab, engine_tab, window, None);
     }
 
+    pub(crate) fn bind_tab_seen(
+        &self,
+        tab: &TabId,
+        engine_tab: EngineTabId,
+        window: &WindowId,
+        seen: &ardia_engine::TabInfo,
+    ) {
+        let seen = (seen.tab_id > 0).then_some(seen);
+        self.bind_tab_with(tab, engine_tab, window, None, seen);
+    }
+
     pub(crate) fn bind_tab_in(
         &self,
         tab: &TabId,
@@ -2662,14 +2674,27 @@ impl AppCoordinator {
         window: &WindowId,
         known_profile: Option<EngineProfileId>,
     ) {
+        self.bind_tab_with(tab, engine_tab, window, known_profile, None);
+    }
+
+    fn bind_tab_with(
+        &self,
+        tab: &TabId,
+        engine_tab: EngineTabId,
+        window: &WindowId,
+        known_profile: Option<EngineProfileId>,
+        seen: Option<&ardia_engine::TabInfo>,
+    ) {
         let state = self.store().snapshot();
         let engine = self.engine();
         let listed = state.tab(tab.as_str());
         let resuming = listed.is_some_and(|tab| crate::media::can_resume_discarded_page(tab));
         let native = if known_profile.is_none() || resuming {
-            engine
-                .as_ref()
-                .and_then(|engine| engine.tab_info(engine_tab).ok())
+            seen.cloned().or_else(|| {
+                engine
+                    .as_ref()
+                    .and_then(|engine| engine.tab_info(engine_tab).ok())
+            })
         } else {
             None
         };

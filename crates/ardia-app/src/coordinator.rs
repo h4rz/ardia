@@ -13,7 +13,7 @@ use ardia_engine::{
 };
 use ardia_state::actions::{Action, ActionError, Outcome};
 use ardia_state::windows::WindowKind;
-use ardia_state::{BrowserStore, Interest, ProfileId, TabId, Topics, Update, WindowId};
+use ardia_state::{BrowserStore, Interest, ProfileId, TabId, Topics, WindowId};
 use ardia_theme::IconTheme;
 use ardia_ui::host_data::{
     CastPanel, ExtensionItem, ExtensionList, ExtensionPopupView, HostSignal, HostTopics,
@@ -32,6 +32,8 @@ use crate::prompts::PromptBook;
 mod closing;
 mod host_commands;
 mod links;
+mod pump;
+mod spare_renderer;
 mod top_app;
 
 pub use closing::ClosingPages;
@@ -224,6 +226,7 @@ pub struct PumpReport {
     pub jobs: usize,
     pub rounds: usize,
     pub refresh: Vec<WindowId>,
+    pub repaint: Vec<WindowId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -658,7 +661,9 @@ pub struct AppCoordinator {
     jobs: Mutex<VecDeque<Job>>,
     pub(crate) feed: Arc<EngineFeed>,
     waker: Mutex<Option<Waker>>,
-    touched: Mutex<HashSet<WindowId>>,
+    touched: Mutex<HashMap<WindowId, bool>>,
+    cli_active_tab_due: AtomicBool,
+    spare_renderer_due: Mutex<Option<EngineProfileId>>,
     dirty: AtomicBool,
     menu_revision: AtomicU64,
     pub(crate) reconcile_runs: AtomicU64,
@@ -785,7 +790,9 @@ impl AppCoordinator {
             jobs: Mutex::new(VecDeque::new()),
             feed,
             waker: Mutex::new(None),
-            touched: Mutex::new(HashSet::new()),
+            touched: Mutex::new(HashMap::new()),
+            cli_active_tab_due: AtomicBool::new(false),
+            spare_renderer_due: Mutex::new(None),
             dirty: AtomicBool::new(true),
             menu_revision: AtomicU64::new(1),
             reconcile_runs: AtomicU64::new(0),
@@ -1484,93 +1491,6 @@ impl AppCoordinator {
         self.menu_revision.fetch_add(1, Ordering::AcqRel);
     }
 
-    pub(crate) fn touch(&self, window: WindowId) {
-        self.touched.lock().insert(window);
-    }
-
-    pub(crate) fn note_store_update(&self, update: &Update) {
-        for &id in &update.changes.closed_cast_dialogs {
-            if self.side.is_owner() {
-                self.close_cast_dialog(id);
-            } else {
-                self.post(move |coordinator| coordinator.close_cast_dialog(id));
-            }
-        }
-        {
-            let mut touched = self.touched.lock();
-            touched.extend(update.changes.windows.iter().cloned());
-            for tab in &update.changes.tabs {
-                if let Some(tab) = update.state.tab(tab.as_str()) {
-                    touched.insert(tab.window_id.clone());
-                }
-            }
-        }
-        let structural = update.changes.topics.intersects(
-            Topics::WINDOWS
-                | Topics::TABS
-                | Topics::SPLITS
-                | Topics::PROFILES
-                | Topics::FOCUS
-                | Topics::CLOSED,
-        );
-        let page_details = update.changes.page_details_only
-            && (Topics::TABS | Topics::LIVE).contains(update.changes.topics);
-        if structural && !page_details {
-            self.dirty.store(true, Ordering::Release);
-        }
-        let progress_only = update.changes.progress_only
-            && (Topics::TABS | Topics::LIVE).contains(update.changes.topics);
-        if !progress_only
-            && update.changes.topics.intersects(
-                Topics::PROFILES
-                    | Topics::WINDOWS
-                    | Topics::TABS
-                    | Topics::GROUPS
-                    | Topics::SPLITS
-                    | Topics::CLOSED
-                    | Topics::SETTINGS
-                    | Topics::FOCUS
-                    | Topics::PINS
-                    | Topics::BOOKMARKS
-                    | Topics::LIVE
-                    | Topics::CHROME,
-            )
-        {
-            self.note_menu_change();
-        }
-        if !progress_only
-            && update.changes.topics.intersects(
-                Topics::WINDOWS
-                    | Topics::TABS
-                    | Topics::SPLITS
-                    | Topics::FOCUS
-                    | Topics::LIVE
-                    | Topics::SETTINGS,
-            )
-        {
-            self.post(|coordinator| coordinator.report_cli_active_tab());
-        }
-        let topics = update.changes.topics;
-        if topics.intersects(Topics::SETTINGS) {
-            self.post(|coordinator| coordinator.sync_control_server());
-            self.post(|coordinator| coordinator.note_lifecycle_settings());
-            let hides = update.state.settings.hide_toolbar_while_scrolling;
-            self.post(move |coordinator| coordinator.sync_page_scroll_direction(hides));
-        }
-        if topics.intersects(Topics::SETTINGS | Topics::PROFILES) {
-            self.post(|coordinator| coordinator.sync_user_scripts());
-        }
-        self.sync_app_icon_on_update(topics);
-        if topics.intersects(Topics::BOOKMARKS) && self.bookmarks_need_push(&update.state) {
-            self.post(|coordinator| coordinator.push_engine_bookmarks());
-        }
-        if topics.intersects(Topics::TABS) {
-            self.note_tabs_for_file_arms(&update.state);
-            self.end_closed_handoffs();
-        }
-        self.wake();
-    }
-
     pub fn start(&self) {
         if let Some(engine) = self.engine()
             && engine.is_started()
@@ -1677,72 +1597,6 @@ impl AppCoordinator {
 
     pub fn is_started(&self) -> bool {
         self.started.load(Ordering::Acquire)
-    }
-
-    pub fn has_pending_work(&self) -> bool {
-        !self.feed.is_idle() || !self.jobs.lock().is_empty() || self.dirty.load(Ordering::Acquire)
-    }
-
-    pub fn pump(&self) -> PumpReport {
-        let mut report = PumpReport::default();
-        if !self.side.is_owner() {
-            return report;
-        }
-        let mut showing_windows = false;
-        for _ in 0..MAX_PUMP_ROUNDS {
-            let events = self.feed.take_counted();
-            let jobs: Vec<Job> = self.jobs.lock().drain(..).collect();
-            let urls: Vec<crate::counted::Counted<(String, Batch)>> = if self.is_started() {
-                std::mem::take(&mut *self.pending_urls.lock())
-            } else {
-                Vec::new()
-            };
-            let dirty = self.dirty.swap(false, Ordering::AcqRel);
-            if events.is_empty() && jobs.is_empty() && urls.is_empty() && !dirty {
-                break;
-            }
-            report.rounds += 1;
-            report.events += events.len();
-            report.jobs += jobs.len();
-            let events_need_reconcile = events
-                .iter()
-                .any(|event| event_needs_reconcile(event.get()));
-            let had_jobs_or_urls = !jobs.is_empty() || !urls.is_empty();
-            self.apply_counted_events(events);
-            for job in jobs {
-                job(self);
-            }
-            let front_incognito = (!urls.is_empty())
-                .then(|| crate::links::front_incognito(&self.store.snapshot()))
-                .flatten();
-            for url in urls {
-                url.run(|(url, batch)| self.open_url_seen(&url, batch, front_incognito.clone()));
-            }
-            let needs_reconcile = dirty
-                || had_jobs_or_urls
-                || events_need_reconcile
-                || self.dirty.swap(false, Ordering::AcqRel);
-            if self.is_started() && needs_reconcile {
-                self.reconcile_showing_windows_first();
-            }
-            if self.windows_waiting_to_show.swap(false, Ordering::AcqRel) {
-                showing_windows = true;
-                break;
-            }
-        }
-        if self.is_started() && !showing_windows {
-            self.run_launch_tail();
-            self.tend_readers();
-            self.load_engine_history();
-            self.watch_engine_downloads();
-            self.load_engine_bookmarks();
-            crate::sync_engine::ui_bridge::engine(self);
-        }
-        if self.has_pending_work() {
-            self.wake();
-        }
-        report.refresh = self.touched.lock().drain().collect();
-        report
     }
 
     pub(crate) fn dispatch_quietly(&self, action: Action) -> Option<Outcome> {
@@ -1853,6 +1707,8 @@ impl AppCoordinator {
             _ => None,
         };
         let arranged = self.arrangement_before(&action);
+        let blank_tab =
+            matches!(&action, Action::NewTab { tab, .. } if tab.url.is_none() && !tab.background);
         let click = match &action {
             Action::ActivateTab { tab } => self.store.read(|state| {
                 let target = state.tab(tab.as_str())?;
@@ -1890,6 +1746,9 @@ impl AppCoordinator {
         self.retire_unloaded(&closing.unloaded);
         if self.side.is_owner() && self.is_started() {
             self.reconcile();
+            if let Some(tab) = outcome.tab.as_ref().filter(|_| blank_tab) {
+                self.warm_spare_renderer_for_blank_tab(tab);
+            }
         } else {
             self.mark_dirty();
         }

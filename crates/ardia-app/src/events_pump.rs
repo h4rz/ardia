@@ -1169,9 +1169,11 @@ impl AppCoordinator {
                 if let Some(tab) = self.state_tab(engine_tab) {
                     self.dispatch_quietly(Action::ActivateTab { tab: tab.clone() });
                     if let Some(window) = self.window_of(&tab) {
-                        self.dispatch_quietly(Action::FocusWindow {
-                            window: window.clone(),
-                        });
+                        if !self.store.read(|state| focused_already(state, &window)) {
+                            self.dispatch_quietly(Action::FocusWindow {
+                                window: window.clone(),
+                            });
+                        }
                         self.effect(ShellEffect::FocusWindow { window });
                     }
                 }
@@ -2334,7 +2336,9 @@ impl AppCoordinator {
                 }
             }
         };
+        let profile = info.profile;
         self.bind_listed_tab(&state_tab, tab, &state_window, info);
+        self.warm_spare_renderer_after_insert(profile);
     }
 
     fn opens_popup_window(
@@ -2778,7 +2782,7 @@ impl AppCoordinator {
         info: TabInfo,
     ) {
         let state_tab = state_tab.clone();
-        self.bind_tab(&state_tab, tab, state_window);
+        self.bind_tab_seen(&state_tab, tab, state_window, &info);
         self.forget_new_tab_offer(tab);
         if is_chromium_new_tab_page(&info.url) {
             self.arrive_on_engine_new_tab(&state_tab, &info);
@@ -3652,6 +3656,15 @@ impl Drop for RestoreAhead<'_> {
             *self.app.events_ahead.lock() = outer;
         }
     }
+}
+
+fn focused_already(state: &ardia_state::BrowserState, window: &WindowId) -> bool {
+    state.focus_order.first() == Some(window)
+        && state.window(window.as_str()).is_some_and(|listed| {
+            listed.kind != WindowKind::Main
+                || listed.profile_id.is_incognito()
+                || state.last_profile_id.as_ref() == Some(&listed.profile_id)
+        })
 }
 
 fn touches_the_ledger(event: &EngineEvent) -> bool {
