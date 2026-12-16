@@ -10,7 +10,7 @@ struct DownloadItem: Decodable {
   let paused: Bool
   let blocked: Bool
   let done: Bool
-  let drag: Bool?
+  let drag: Bool
   let recorded: [UInt64]?
   let exists: Bool
   let downloading: Bool
@@ -74,15 +74,13 @@ final class DownloadsPanel {
   static func structure(of body: DownloadsBody) -> String {
     let items = body.items.map {
       "\($0.id)|\($0.name)|\($0.done)|\($0.blocked)|\($0.downloading)|\($0.paused)|\($0.exists)"
+        + "|\($0.path)|\($0.drag)|\($0.recorded ?? [])"
     }
     return "\(body.clearable)#" + items.joined(separator: ",")
   }
 
   func refresh(with next: DownloadsBody) -> Bool {
     guard Self.structure(of: next) == structure else { return false }
-    guard body.items.elementsEqual(next.items, by: {
-      $0.path == $1.path && $0.drag == $1.drag && $0.recorded == $1.recorded
-    }) else { return false }
     body = next
     next.items.forEach { rows[$0.id]?.update($0) }
     return true
@@ -270,7 +268,7 @@ final class DownloadsPanel {
       highlights: true)
     row.onHover = { hovering in reveal?.animator().alphaValue = hovering ? 1 : 0 }
     if item.done { row.onClick = { [press = self.press] in press("open:\(item.id)") } }
-    if item.done, item.drag == true {
+    if item.done, item.drag {
       row.dragFile = item.verifiedURL
       row.onDrag = { [press = self.press] in press("downloads-drag") }
     }

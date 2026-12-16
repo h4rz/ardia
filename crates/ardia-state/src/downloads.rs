@@ -248,7 +248,7 @@ impl FileIdentity {
     }
 
     pub fn same_file(&self, other: &FileIdentity) -> bool {
-        self.device_and_inode() == other.device_and_inode()
+        self.device == other.device && self.inode == other.inode
     }
 }
 

@@ -168,6 +168,7 @@ final class HoverRow: NSView {
   var dragFile: (() -> URL?)?
   var onDrag: (() -> Void)?
   private var pressEvent: NSEvent?
+  private var verifiedFile: URL?
   private var dragging = false
   var onSecondary: (() -> Void)?
   var onHover: ((Bool) -> Void)?
@@ -205,33 +206,35 @@ final class HoverRow: NSView {
   override func mouseEntered(with event: NSEvent) { hovering = true }
   override func mouseExited(with event: NSEvent) { hovering = false }
   override func mouseDown(with event: NSEvent) {
-    guard dragFile != nil else { return super.mouseDown(with: event) }
+    guard let dragFile else { return super.mouseDown(with: event) }
     pressEvent = event
+    verifiedFile = nil
     dragging = false
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let url = dragFile()
+      DispatchQueue.main.async {
+        guard let self, self.pressEvent === event else { return }
+        self.verifiedFile = url
+      }
+    }
   }
   override func mouseDragged(with event: NSEvent) {
-    guard let dragFile else { return super.mouseDragged(with: event) }
-    guard let pressEvent, !dragging else { return }
+    guard dragFile != nil else { return super.mouseDragged(with: event) }
+    guard let pressEvent, !dragging, let url = verifiedFile else { return }
     let start = pressEvent.locationInWindow
     let point = event.locationInWindow
     guard hypot(point.x - start.x, point.y - start.y) > 2 else { return }
     dragging = true
-    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      guard let url = dragFile() else { return }
-      DispatchQueue.main.async { [weak self] in
-        guard let self, self.pressEvent === pressEvent, self.window?.isVisible == true,
-          NSEvent.pressedMouseButtons & 1 != 0 else { return }
-        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
-        let center = self.convert(point, from: nil)
-        let frame = NSRect(x: center.x - 16, y: center.y - 16, width: 32, height: 32)
-        item.setDraggingFrame(frame, contents: NSWorkspace.shared.icon(forFile: url.path))
-        self.beginDraggingSession(with: [item], event: event, source: FileDragSource.shared)
-        self.onDrag?()
-      }
-    }
+    let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+    let center = convert(point, from: nil)
+    let frame = NSRect(x: center.x - 16, y: center.y - 16, width: 32, height: 32)
+    item.setDraggingFrame(frame, contents: NSWorkspace.shared.icon(forFile: url.path))
+    beginDraggingSession(with: [item], event: event, source: FileDragSource.shared)
+    onDrag?()
   }
   override func mouseUp(with event: NSEvent) {
     pressEvent = nil
+    verifiedFile = nil
     guard !dragging else { return }
     guard let onClick, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     onClick()
