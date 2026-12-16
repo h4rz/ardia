@@ -25,12 +25,14 @@ use crate::primitives::theme_bridge::hsla;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
+mod arc;
 mod pane;
 mod trailing;
 
 use crate::chrome_slots::{self, SlotId};
 use trailing::{leading_width, slot_needed, trailing, trailing_row};
 
+pub use arc::{ARC_FIELD_MIN_WIDTH, ARC_GROUP_MIN_WIDTH, arc_field, arc_side};
 use pane::pane_buttons;
 pub use pane::{
     PaneBadges, PaneControlLook, PaneOverflow, empty_pane_height, has_lower_row, lower_pane_bar,
@@ -46,8 +48,6 @@ pub const BLOCKED_POPUPS: &str = "Pop-ups blocked on this page";
 pub const LOCK_GAP: f32 = 4.0;
 pub const EXTENSION_GLYPH: f32 = 14.0;
 pub const FIELD_MIN_WIDTH: f32 = 160.0;
-pub const ARC_FIELD_MIN_WIDTH: f32 = 240.0;
-pub const ARC_GROUP_MIN_WIDTH: f32 = 72.0;
 pub const DIVIDER: f32 = 0.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -447,16 +447,6 @@ pub struct FieldInputs {
     pub popups: usize,
     pub installed_app: Option<SharedString>,
     pub insecure: bool,
-}
-
-pub fn arc_side(lead: f32, trailing_buttons: usize, field_button: f32) -> f32 {
-    lead.max(trailing_buttons as f32 * field_button + FIELD_TRAILING_INSET)
-}
-
-pub fn arc_field(look: ToolbarLook, width: f32, side: f32) -> bool {
-    look == ToolbarLook::Arc
-        && width >= ARC_FIELD_MIN_WIDTH
-        && width - 2.0 * side >= ARC_GROUP_MIN_WIDTH
 }
 
 pub fn field_buttons(inputs: &FieldInputs) -> FieldButtons {
@@ -1125,15 +1115,7 @@ fn address(
         .map(|this| {
             let badges = badges.elements(c, tab, *ink, row.field, LOCK_LEFT);
             if arc {
-                this.child(
-                    div()
-                        .flex_1()
-                        .min_w(px(side))
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .children(badges),
-                )
+                this.child(arc::lead_column(side, badges))
             } else {
                 this.children(badges)
             }
@@ -1287,16 +1269,7 @@ fn address(
                 })
                 .map(|buttons| {
                     if arc {
-                        div()
-                            .flex_1()
-                            .min_w(px(side))
-                            .h_full()
-                            .pr(px(FIELD_TRAILING_INSET))
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .child(buttons)
-                            .into_any_element()
+                        arc::trailing_column(side, buttons)
                     } else {
                         buttons.into_any_element()
                     }
