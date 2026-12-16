@@ -145,13 +145,19 @@ impl BrowserWindowView {
         {
             self.host.cancel_late_new_tab_home(&tab);
         }
-        if matches!(event, InputEvent::Cancel)
-            && self.panel.is_hero()
-            && self.panel.is_clean(cx)
-            && self.fresh_tab_returns_to().is_some()
-        {
-            self.dismiss_by_key(window, cx);
-            return;
+        if matches!(event, InputEvent::Cancel) && self.panel.is_hero() {
+            if self.host.extension_popup(&self.window_id).is_some() {
+                self.host
+                    .extension_command(crate::host::ExtensionCommand::ClosePopup(
+                        self.window_id.clone(),
+                    ));
+                cx.notify();
+                return;
+            }
+            if self.panel.is_clean(cx) && self.fresh_tab_returns_to().is_some() {
+                self.dismiss_by_key(window, cx);
+                return;
+            }
         }
         let outcome = match event {
             InputEvent::Changed { deleting } => {
