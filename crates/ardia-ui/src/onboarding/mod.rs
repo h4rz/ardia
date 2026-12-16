@@ -833,23 +833,24 @@ impl OnboardingWindowView {
         self.show_import(cx);
     }
 
-    fn open_another_import(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn open_another_import(&mut self, cx: &mut Context<Self>) {
         ardia_telemetry::counts::count("onboarding_extra_imports");
         let browsers = self.host.import_browsers().unwrap_or_default();
         let imported = &self.imports.get_mut().sources;
-        let mut next = "another browser".to_owned();
-        for tile in source::found_tiles(&self.tiles) {
-            let id = tile.import_id.unwrap_or(tile.source.key());
-            let browser = browsers.iter().find(|b| b.id == id);
-            if imported.contains(&tile.name) || browser.is_some_and(|b| imported.contains(&b.name))
-            {
-                continue;
-            }
-            crate::import::request_source(id, &tile.name, cx);
-            next = tile.name;
-            break;
+        let next = source::found_tiles(&self.tiles)
+            .into_iter()
+            .find_map(|tile| {
+                let id = tile.import_id.unwrap_or(tile.source.key());
+                let browser = browsers.iter().find(|b| b.id == id)?;
+                let new = !imported.contains(&browser.name) && !imported.contains(&tile.name);
+                let direct = id != crate::import::SAFARI && !browser.needs_full_disk_access;
+                (new && direct).then_some((id, tile.name))
+            });
+        if let Some((id, name)) = &next {
+            crate::import::request_source(id, name, cx);
         }
-        self.extra_import = Some(next);
+        self.extra_import =
+            Some(next.map_or_else(|| "another browser".to_owned(), |(_, name)| name));
         self.show_import(cx);
     }
 

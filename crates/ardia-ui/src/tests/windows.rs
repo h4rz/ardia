@@ -1974,7 +1974,7 @@ fn onboarding_imports_watch_only_their_own_run_and_keep_completed_results(cx: &m
     o.app_update(|cx| cx.set_global(ImportWindowOpen(false)));
     assert_eq!(o.read(|v| v.importing), None);
 
-    let o = start_safari(cx);
+    let mut o = start_safari(cx);
     let ok = Some(import_run(8, "Safari", true));
     o.host.set_import_progress(ok);
     assert_eq!(o.read(|v| v.this_import().map(|p| p.run)), Some(8));
@@ -1985,6 +1985,19 @@ fn onboarding_imports_watch_only_their_own_run_and_keep_completed_results(cx: &m
             .map(|p| (p.run, p.source.clone(), p.succeeded()))
     });
     assert_eq!(shown, Some((8, "Safari".to_owned(), true)));
+
+    let state = |o: &Win<'_, OnboardingWindowView>| {
+        o.read(|v| (v.importing, v.this_import().map(|p| p.run)))
+    };
+    o.app_update(|cx| cx.set_global(ImportWindowOpen(false)));
+    assert_eq!(state(&o), (Some(Source::Safari), Some(8)));
+    o.update(|v, _, cx| v.open_another_import(cx));
+    o.app_update(|cx| cx.set_global(ImportWindowOpen(true)));
+    o.host
+        .set_import_progress(Some(import_run(10, "Arc", false)));
+    assert_eq!(state(&o), (Some(Source::Safari), Some(10)));
+    o.app_update(|cx| cx.set_global(ImportWindowOpen(false)));
+    assert_eq!(state(&o), (Some(Source::Safari), Some(8)));
 }
 
 fn opened_kind<V: 'static>(w: &mut Win<'_, V>) -> gpui::WindowKind {
