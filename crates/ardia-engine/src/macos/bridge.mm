@@ -1522,9 +1522,84 @@ bool Listening() {
 
 @end
 
+@interface ABEarlyReveal : NSView
+@end
+
+@implementation ABEarlyReveal
+
+- (NSView *)hitTest:(NSPoint)point {
+  return nil;
+}
+
+- (BOOL)isAccessibilityElement {
+  return NO;
+}
+
+- (NSArray *)accessibilityChildren {
+  return @[];
+}
+
+- (void)willRemoveSubview:(NSView *)subview {
+  [super willRemoveSubview:subview];
+  __weak ABEarlyReveal *weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    ABEarlyReveal *reveal = weakSelf;
+    if (reveal && reveal.subviews.count == 0) [reveal removeFromSuperview];
+  });
+}
+
+@end
+
+static constexpr int64_t kEarlyRevealUnclaimedAfterMs = 500;
+
+static bool InEarlyReveal(NSView *view) {
+  for (NSView *ancestor = view.superview; ancestor; ancestor = ancestor.superview)
+    if ([ancestor isKindOfClass:ABEarlyReveal.class]) return true;
+  return false;
+}
+
+static NSView *SoleShownPageContainer(NSView *host) {
+  static Class gpuiView = NSClassFromString(@"GPUIView");
+  static Class container = NSClassFromString(@"GPUINativeViewContainer");
+  if (!gpuiView || !container) return nil;
+  bool hostsGpui = false;
+  NSView *shown = nil;
+  for (NSView *subview in host.subviews) {
+    if ([subview isKindOfClass:gpuiView]) hostsGpui = true;
+    if (![subview isKindOfClass:container] || subview.hidden || subview.alphaValue <= 0) continue;
+    if (shown) return nil;
+    shown = subview;
+  }
+  return hostsGpui ? shown : nil;
+}
+
+static void RevealInsertedTab(ArdiaCoreWindow *window, ArdiaCoreTab *tab, ArdiaCoreTab *opener, NSString *disposition) {
+  if (!Hosted() || opener || ![disposition isEqualToString:@"foreground_tab"]) return;
+  NSView *page = tab.view, *host = window.hostView;
+  if (!page || page.superview || page.window || !host.window.visible) return;
+  NSView *outgoing = SoleShownPageContainer(host);
+  if (!outgoing) return;
+  ABEarlyReveal *reveal = [[ABEarlyReveal alloc] initWithFrame:outgoing.frame];
+  reveal.wantsLayer = YES;
+  reveal.alphaValue = 0;
+  page.frame = reveal.bounds;
+  [reveal addSubview:page];
+  [host addSubview:reveal positioned:NSWindowBelow relativeTo:nil];
+  __weak ABEarlyReveal *weakReveal = reveal;
+  __weak NSView *weakPage = page;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kEarlyRevealUnclaimedAfterMs * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    ABEarlyReveal *unclaimed = weakReveal;
+    if (!unclaimed) return;
+    NSView *stillHere = weakPage;
+    if (stillHere && stillHere.superview == unclaimed) [stillHere removeFromSuperview];
+    [unclaimed removeFromSuperview];
+  });
+}
+
 @implementation ABWindowDelegate
 
 - (void)window:(ArdiaCoreWindow *)window didInsertTab:(ArdiaCoreTab *)tab opener:(ArdiaCoreTab *)opener disposition:(NSString *)disposition {
+  RevealInsertedTab(window, tab, opener, disposition);
   Emit(@{
     @"event" : @"tabInserted",
     @"window" : @(WindowIdent(window)),
@@ -3327,7 +3402,8 @@ extern "C" ArdiaBridgeStatus ardia_bridge_page_frame(void *view, uint64_t *out_m
         mix((__bridge const void *)contents);
         if (contents || ([content isKindOfClass:layerHost] && content.contextId != 0)) hasContent = true;
       }
-    *out_widget_hidden = widget.hidden || (!hasContent && widget.hiddenOrHasHiddenAncestor);
+    const bool unowned = !widget.window || InEarlyReveal(widget);
+    *out_widget_hidden = widget.hidden || (!hasContent && (widget.hiddenOrHasHiddenAncestor || unowned));
     *out_mark = mark;
     return ARDIA_BRIDGE_OK;
   });

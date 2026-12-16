@@ -11,7 +11,9 @@ pub const TAB_FREEZING_ENV: &str = "ARDIA_TAB_FREEZING";
 pub const TAB_FREEZING: &str = "InfiniteTabsFreezing";
 
 pub const FROZEN_TAB_MEMORY_POLL: &str = "MemoryMeasurementInFreezingPolicy";
-const DISABLED_FEATURES: &str = "MacAppCodeSignClone,DevToolsAcceptDebuggingConnections,AutofillAiWalletPrivatePasses,SettingsGlowupJourneys,AsyncLiveResize,MemoryMeasurementInFreezingPolicy";
+const DISABLED_FEATURES: &str = "MacAppCodeSignClone,DevToolsAcceptDebuggingConnections,AutofillAiWalletPrivatePasses,SettingsGlowupJourneys,AsyncLiveResize,MemoryMeasurementInFreezingPolicy,\
+OptimizationGuideModelDownloading,OptimizationGuideOnDeviceModel,OptimizationHints,OptimizationTargetPrediction,HistoryEmbeddings,SegmentationPlatform,\
+LensOverlay,Compose,TabOrganization,ShoppingList,BrowsingTopics,InterestGroupStorage,AttributionReportingCrossAppWeb";
 const ENABLED_FEATURES: &str = "WebContentsDiscard,BrowserInitiatedAutomaticPictureInPicture,MacOcclusionForceShutoff,HoldCompositorWhileOccluded:hold_for/120s,V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,\
 ImprovedStartupBestEffortDelay:StartupDelayStopOnLoadingTimedOut/true,CPUMeasurementInFreezingPolicy:freezing_visible_protection_time/0s";
 pub const UNFOCUSED_FULL_SCREEN_REFUSAL: &str = "SuppressFullscreenFromUnfocusedView";
@@ -551,6 +553,39 @@ mod tests {
             .flat_map(|list| list.split(','))
             .map(str::to_owned)
             .collect()
+    }
+
+    #[test]
+    fn chromes_unused_background_services_stay_off_without_touching_web_platform_features() {
+        let disabled = disabled_features(&LaunchOptions::new("/tmp/x").to_args());
+        for service in [
+            "OptimizationGuideModelDownloading",
+            "OptimizationHints",
+            "SegmentationPlatform",
+            "BrowsingTopics",
+            "InterestGroupStorage",
+            "Compose",
+            "LensOverlay",
+        ] {
+            assert!(
+                disabled.contains(&service.to_owned()),
+                "{service} stays off"
+            );
+        }
+        for kept in [
+            "MediaRouter",
+            "ReadAnything",
+            "WebAuthentication",
+            "WebGPUService",
+            "ExtensionsManifestV3Only",
+            "SafeBrowsing",
+            "PasswordManager",
+        ] {
+            assert!(
+                !disabled.iter().any(|name| name == kept),
+                "{kept} is untouched"
+            );
+        }
     }
 
     fn hidden_test_launch() -> LaunchOptions {
