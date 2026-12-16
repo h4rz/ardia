@@ -78,7 +78,7 @@ impl HostPolicy for AppPolicy {
             NewBrowserKind::Normal => self
                 .coordinator
                 .upgrade()
-                .and_then(|coordinator| coordinator.window_for_new_tabs(profile))
+                .and_then(|coordinator| coordinator.window_for_new_browser(profile))
                 .map_or(NewBrowserWindow::Create, NewBrowserWindow::Use),
             NewBrowserKind::App | NewBrowserKind::Devtools | NewBrowserKind::Other => {
                 NewBrowserWindow::Refuse
@@ -626,6 +626,43 @@ impl AppCoordinator {
         bridge.windows.by_left(&window.id).copied()
     }
 
+    pub fn window_for_new_browser(
+        &self,
+        profile: Option<EngineProfileId>,
+    ) -> Option<EngineWindowId> {
+        let profile = profile?;
+        let window = self.window_for_new_tabs(Some(profile))?;
+        (!self.window_hosts_engine_profile(window, profile)).then_some(window)
+    }
+
+    fn window_hosts_engine_profile(
+        &self,
+        window: EngineWindowId,
+        profile: EngineProfileId,
+    ) -> bool {
+        let engine_tabs: Vec<EngineTabId> = {
+            let state = self.store().snapshot();
+            let Some(bridge) = self.bridge.try_lock() else {
+                return true;
+            };
+            let Some(listed) = bridge.windows.by_right(&window).cloned() else {
+                return true;
+            };
+            state
+                .tabs
+                .values()
+                .filter(|tab| tab.window_id == listed)
+                .filter_map(|tab| bridge.tabs.by_left(&tab.id).copied())
+                .collect()
+        };
+        let Some(engine) = self.engine() else {
+            return true;
+        };
+        engine_tabs
+            .into_iter()
+            .any(|tab| engine.tab_info(tab).ok().and_then(|info| info.profile) == Some(profile))
+    }
+
     pub fn engine_window_closing(&self, window: EngineWindowId) {
         match self.bridge.try_lock() {
             Some(mut bridge) => {
@@ -904,6 +941,50 @@ mod tests {
             .cloned()
             .expect("window");
         (app, window)
+    }
+
+    #[test]
+    fn a_new_normal_browser_gets_its_own_window_when_the_front_one_already_hosts_its_profile() {
+        let (app, window) = started_app("normal-browser-window");
+        let tab = app
+            .dispatch_action(ardia_state::Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::actions::NewTab {
+                    url: Some("https://hosted.example/".into()),
+                    ..ardia_state::actions::NewTab::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .expect("tab");
+        for _ in 0..24 {
+            if app.pump().rounds == 0 && app.poll_parked() == 0 {
+                break;
+            }
+        }
+        let engine = app.engine().expect("engine");
+        let engine_window = app.engine_window(&window).expect("engine window");
+        let profile = engine
+            .tab_info(app.engine_tab(&tab).expect("engine tab"))
+            .unwrap()
+            .profile
+            .expect("profile");
+        assert_eq!(app.window_for_new_tabs(Some(profile)), Some(engine_window));
+        assert!(app.window_hosts_engine_profile(engine_window, profile));
+        let policy = AppPolicy::new(std::sync::Arc::downgrade(&app), Vec::new());
+        assert_eq!(
+            policy.new_browser_window(Some(profile), NewBrowserKind::Normal),
+            NewBrowserWindow::Create,
+            "ArdiaCore refuses a second browser of one profile in a window, so reusing it would fall back to a raw Chromium window"
+        );
+        assert_eq!(
+            policy.new_browser_window(None, NewBrowserKind::Normal),
+            NewBrowserWindow::Create
+        );
+        assert_eq!(
+            policy.new_browser_window(Some(profile), NewBrowserKind::App),
+            NewBrowserWindow::Refuse
+        );
     }
 
     fn go_back_enabled(app: &AppCoordinator, window: &WindowId) -> bool {
