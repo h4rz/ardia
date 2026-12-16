@@ -182,6 +182,10 @@ UI
   Transparency disables the slider and drops the veil.
 - The paste row detects clipboard patterns without reading them and reads only on tap, so no paste banner appears.
 - Archive Inactive Tabs defaults to Never.
+- Page Zoom sets WebKit's view scale (`WKWebView.pageScale` in `ArdiaWeb/Host`, KVC `viewScale`, as Firefox and Brave
+  for iOS do), not public `pageZoom`. On iOS `pageZoom` shrinks the page inside the width it already laid out, so
+  zooming out leaves a blank strip on the right (#10426). The view scale lays the page out again at the new width.
+  It is WebKit SPI, guarded by `responds(to:)` with a fallback to `pageZoom`.
 - Leaving Ardia floats only a video playing full screen (video or element full screen). WebKit does that itself: its
   AVKit player exists only in full screen or full-screen standby, and it always lets AVKit start Picture in Picture on
   entering the background. An inline video has no such player, and asking it to float from the resign-active or
