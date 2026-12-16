@@ -148,12 +148,26 @@ pub struct HeldSplit {
 }
 
 pub fn held_split_geometry(s: &Split, pg: Rect, h: Option<Rect>, g: f32, r: Raster) -> HeldSplit {
-    let ((panes, dividers), viewports) = match h {
-        None => (split_geometry(s, pg.w, pg.h, g), Vec::new()),
-        Some(nat) => (
-            build_split_geometry(s, pg.w, pg.h, g, &|sz| cut_within(pg, nat, sz, g, r)),
-            pane_rects(s, nat.w, nat.h, g),
-        ),
+    gliding_split_geometry(s, pg, h, g, r, 0.0)
+}
+
+pub(crate) fn gliding_split_geometry(
+    s: &Split,
+    pg: Rect,
+    h: Option<Rect>,
+    g: f32,
+    r: Raster,
+    overhang: f32,
+) -> HeldSplit {
+    let (panes, dividers) = match h {
+        None => split_geometry(s, pg.w, pg.h, g),
+        Some(nat) => build_split_geometry(s, pg.w, pg.h, g, &|sz| cut_within(pg, nat, sz, g, r)),
+    };
+    let viewports = if h.is_some() || overhang > 0.0 {
+        let nat = crate::content::auto_hide::held_page(h.unwrap_or(pg), overhang);
+        pane_rects(s, nat.w, nat.h, g)
+    } else {
+        Vec::new()
     };
     HeldSplit {
         panes,
@@ -287,7 +301,7 @@ pub(crate) fn held_attach_pane(
 ) -> AttachPane {
     let find = |rs: &[(TabId, Rect)]| rs.iter().find_map(|(id, r)| (id == tab).then_some(*r));
     let sp = split.and_then(|s| find(&s.panes).map(|v| (v, find(&s.viewports).unwrap_or(v))));
-    let oh = overhang > 0.0 && sp.is_none();
+    let oh = overhang > 0.0;
     let (vis, vp) = sp.unwrap_or_else(|| {
         let h = crate::content::auto_hide::held_page(Rect::new(0.0, 0.0, held.w, held.h), overhang);
         (Rect::new(0.0, 0.0, live.w, live.h), h)
@@ -329,11 +343,12 @@ impl BrowserWindowView {
         h: Option<Rect>,
         f: bool,
         r: Raster,
+        overhang: f32,
     ) -> Option<HeldSplit> {
         let tab = (!f).then(|| self.state.active_tab(self.window_id.as_str()))??;
         let sp = self.state.split_of(tab.id.as_str())?;
         let g = l.frame.split_gap;
-        Some(held_split_geometry(sp, l.page(), h, g, r))
+        Some(gliding_split_geometry(sp, l.page(), h, g, r, overhang))
     }
     pub(crate) fn active_pane(&self, page: Rect, tab: &TabId) -> Rect {
         let Some(sp) = self.state.split_of(tab.as_str()) else {

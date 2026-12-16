@@ -25,7 +25,7 @@ use gpui::{
 use crate::chrome_slots::{Portal, SlotId};
 use crate::content::find_bar::{find_bar, fit_split_finds};
 use crate::content::held_viewport::{
-    Raster, docked_corners_in, held_attach_pane, held_split_geometry, visible_devtools_rect,
+    Raster, docked_corners_in, gliding_split_geometry, held_attach_pane, visible_devtools_rect,
     wrap_clipped_slot,
 };
 use crate::content::peek_overlay::peek_overlay;
@@ -4896,8 +4896,13 @@ impl BrowserWindowView {
         let raster = Raster::new(window.scale_factor());
         let live_page = layout.page();
         let held_origin = held_page.unwrap_or(live_page);
-        let split_held =
-            self.held_split(layout, held_page, self.full_screen_page().is_some(), raster);
+        let split_held = self.held_split(
+            layout,
+            held_page,
+            self.full_screen_page().is_some(),
+            raster,
+            page_overhang,
+        );
         let mut tabs = if stock {
             self.visible_tabs()
         } else {
@@ -5270,7 +5275,8 @@ impl BrowserWindowView {
         match self.state.split_of(active.id.as_str()) {
             Some(split) => {
                 let gap = chrome.layout.frame.split_gap;
-                let held = held_split_geometry(split, page, held_page, gap, raster);
+                let held =
+                    gliding_split_geometry(split, page, held_page, gap, raster, glide.overhang);
                 let panes = held
                     .panes
                     .into_iter()
@@ -5281,7 +5287,24 @@ impl BrowserWindowView {
                             .iter()
                             .find_map(|(view, rect)| (view == &id).then_some(*rect))
                             .unwrap_or(rect);
-                        Some((id, rect, slot(tab, rect, viewport)))
+                        let bounds = Rect {
+                            h: viewport.h,
+                            ..rect
+                        };
+                        let content = slot(tab, bounds, viewport);
+                        let content = if glide.overhang > 0.0 {
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .top_0()
+                                .bottom(px(rect.h - viewport.h))
+                                .child(content)
+                                .into_any_element()
+                        } else {
+                            content
+                        };
+                        Some((id, rect, content))
                     })
                     .collect();
                 split_view(
