@@ -145,13 +145,17 @@ struct CoreRuntimeTests {
       CoreNavigationCommit(
         tabId: tabId, navigationId: 1, url: "https://swift.org/", title: "Swift", faviconUrl: nil, transition: .typed, canGoBack: false,
         canGoForward: false, committedMs: now))
+    _ = try await runtime.commitNavigation(
+      CoreNavigationCommit(
+        tabId: tabId, navigationId: 2, url: "https://example.com/", title: "Example", faviconUrl: nil, transition: .link, canGoBack: true,
+        canGoForward: false, committedMs: now))
     await runtime.close()
     let (reopened, _) = await scratch.openRuntime()
     let omnibox = LiveOmnibox(runtime: reopened)
     #expect(omnibox.classify("swift.org") == .url("https://swift.org/") || omnibox.classify("swift.org").isURL)
     let options = OmniboxSuggestOptions(limit: 8, nowMs: now)
     let result = try await omnibox.suggest("swif", options: options)
-    #expect(result.items.contains { if case .page(_, let url, _, _, _) = $0 { url == "https://swift.org/" } else { false } })
+    #expect(result.items.contains { if case .page(_, let url, _, _, nil) = $0 { url == "https://swift.org/" } else { false } })
     #expect(omnibox.suggestWarm("swif", options: options) == result)
     let cancelled = Task {
       withUnsafeCurrentTask { $0?.cancel() }
