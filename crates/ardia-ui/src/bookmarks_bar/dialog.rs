@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use crate::i18n;
 use crate::scale::px;
 use ardia_state::bookmarks::{BookmarkContainer, BookmarkNode, BookmarkTree};
 use ardia_state::{Action, BookmarkId, ContainerId};
@@ -138,9 +139,26 @@ pub fn toolbar_anchor(layout: &ChromeLayout, bookmarks_bar: f32, pane: Option<Pa
 }
 
 struct ContainerField {
-    original: Option<ContainerId>,
-    selected: Option<ContainerId>,
+    original: Option<Option<ContainerId>>,
+    selected: Option<Option<ContainerId>>,
     open: bool,
+}
+
+impl ContainerField {
+    fn new(ctx: &BarCtx, node: &BookmarkNode) -> Self {
+        let state = ctx.host.store().snapshot();
+        let original = state
+            .own_bookmark_container(&ctx.profile, node.id())
+            .map(|own| match own {
+                BookmarkContainer::Default => None,
+                BookmarkContainer::In(id) | BookmarkContainer::Missing(id) => Some(id),
+            });
+        Self {
+            selected: original.clone(),
+            original,
+            open: false,
+        }
+    }
 }
 
 pub struct Fields {
@@ -150,6 +168,17 @@ pub struct Fields {
     container: Option<ContainerField>,
     pub expanded: HashSet<BookmarkId>,
     _subscriptions: Vec<Subscription>,
+}
+
+impl Fields {
+    fn container_change(&self, ctx: &BarCtx, bookmark: &BookmarkId) -> Option<Action> {
+        let field = self.container.as_ref()?;
+        (field.original != field.selected).then(|| Action::SetBookmarkContainer {
+            profile: ctx.profile.clone(),
+            bookmark: bookmark.clone(),
+            container: field.selected.clone(),
+        })
+    }
 }
 
 pub enum Dialog {
@@ -288,18 +317,6 @@ pub fn open_editor(
         listen(ctx, &name, save, close, cx),
         listen(ctx, &url, save, close, cx),
     ];
-    let container = bookmark.as_ref().map(|id| {
-        let state = ctx.host.store().snapshot();
-        let original = match state.own_bookmark_container(&ctx.profile, id) {
-            BookmarkContainer::Default => None,
-            BookmarkContainer::In(id) | BookmarkContainer::Missing(id) => Some(id),
-        };
-        ContainerField {
-            selected: original.clone(),
-            original,
-            open: false,
-        }
-    });
     let dialog = Dialog::Editor {
         bookmark: node.as_ref().map(|n| n.id().clone()),
         folder_kind,
@@ -310,7 +327,7 @@ pub fn open_editor(
             name: name.clone(),
             url,
             folder: chosen,
-            container,
+            container: node.as_ref().map(|node| ContainerField::new(ctx, node)),
             _subscriptions: subscriptions,
         },
     };
@@ -332,7 +349,7 @@ pub fn open_added(
     let name = input("Name", node.as_ref().map_or("", |n| n.title()), ctx, cx);
     let url = input("", "", ctx, cx);
     let folder = node.as_ref().and_then(BookmarkNode::parent).cloned();
-    let subscriptions = vec![listen(ctx, &name, done, done, cx)];
+    let subscriptions = vec![listen(ctx, &name, done, dismiss_added, cx)];
     let dialog = Dialog::Added {
         bookmark,
         editing,
@@ -341,7 +358,7 @@ pub fn open_added(
             name: name.clone(),
             url,
             folder,
-            container: None,
+            container: node.as_ref().map(|node| ContainerField::new(ctx, node)),
             _subscriptions: subscriptions,
         },
     };
@@ -394,11 +411,9 @@ pub fn save(ctx: &BarCtx, cx: &mut App) {
             *folder_kind,
             *index,
             fields.folder.clone(),
-            fields
-                .container
+            bookmark
                 .as_ref()
-                .filter(|c| c.selected != c.original)
-                .map(|c| c.selected.clone()),
+                .and_then(|id| fields.container_change(ctx, id)),
             fields.name.read(cx).text().trim().to_owned(),
             resolved_url(fields.url.read(cx).text(), &template),
         )),
@@ -416,11 +431,8 @@ pub fn save(ctx: &BarCtx, cx: &mut App) {
         Some(id) => {
             let address = (!folder).then_some(url.as_str());
             if edits::update(store, profile, id, &title, address) {
-                if let Some(container) = container {
-                    ctx.host.dispatch(Action::SetBookmarkContainer {
-                        bookmark: id.clone(),
-                        container,
-                    });
+                if let Some(change) = container {
+                    ctx.host.dispatch(change);
                 }
                 let current = ctx.tree().and_then(|tree| {
                     tree.get(id.as_str())
@@ -455,6 +467,14 @@ pub fn renames(node: &BookmarkNode, name: &str) -> bool {
 }
 
 pub fn done(ctx: &BarCtx, cx: &mut App) {
+    finish(ctx, cx, true);
+}
+
+fn dismiss_added(ctx: &BarCtx, cx: &mut App) {
+    finish(ctx, cx, false);
+}
+
+fn finish(ctx: &BarCtx, cx: &mut App, save_container: bool) {
     let taken = ctx.ui.update(cx, |ui, cx| {
         cx.notify();
         ui.dialog.take()
@@ -464,15 +484,17 @@ pub fn done(ctx: &BarCtx, cx: &mut App) {
             bookmark, fields, ..
         }) => {
             let name = fields.name.read(cx).text().trim().to_owned();
-            let folder = fields.folder;
             let node = ctx
                 .tree()
                 .and_then(|tree| tree.get(bookmark.as_str()).cloned());
             if let Some(node) = node {
+                if save_container && let Some(change) = fields.container_change(ctx, &bookmark) {
+                    ctx.host.dispatch(change);
+                }
                 if renames(&node, &name) {
                     edits::rename(ctx.host.store(), &ctx.profile, &bookmark, &name);
                 }
-                if let Some(folder) = folder.filter(|f| Some(f) != node.parent()) {
+                if let Some(folder) = fields.folder.filter(|f| Some(f) != node.parent()) {
                     edits::move_many(
                         ctx.host.store(),
                         &ctx.profile,
@@ -831,35 +853,59 @@ fn container_picker(ctx: &BarCtx, fields: &Fields) -> Option<AnyElement> {
     let field = fields.container.as_ref()?;
     let state = ctx.host.store().snapshot();
     let window = state.window(ctx.window.as_str())?;
-    let profile = state.profile(window.profile_id.as_str())?;
-    if window.profile_id.is_incognito() || profile.containers.is_empty() {
+    if window.kind == ardia_state::windows::WindowKind::Incognito
+        || window.profile_id.is_incognito()
+    {
         return None;
     }
-    let selected = field.selected.as_ref();
+    let profile = state.profile(ctx.profile.as_str())?;
+    let parent = fields
+        .folder
+        .as_ref()
+        .map(|id| state.bookmark_container(&ctx.profile, id));
+    let inherited = match parent {
+        Some(BookmarkContainer::In(id)) => profile.container(&id).map(|c| c.name.as_str()),
+        Some(BookmarkContainer::Missing(_)) => Some(i18n::t("Missing Container")),
+        _ => None,
+    };
+    if profile.containers.is_empty() && field.original.is_none() && inherited.is_none() {
+        return None;
+    }
+    let selected = field.selected.as_ref().and_then(Option::as_ref);
     let mut choices = Vec::new();
+    if let Some(name) = inherited {
+        let title = i18n::tf("Same as Folder ({name})", &[("name", name)]);
+        choices.push(PopUpChoice::raw(title, field.selected.is_none(), vec![]));
+    }
+    let has_parent_choice = inherited.is_some();
+    let default = selected.is_none() && (!has_parent_choice || field.selected.is_some());
+    choices.push(PopUpChoice::new("Default", default, vec![]));
     if selected.is_some_and(|id| profile.container(id).is_none()) {
         choices.push(PopUpChoice::new("Missing Container", true, vec![]).enabled(false));
     }
-    choices.push(PopUpChoice::new("Default", selected.is_none(), vec![]));
     for container in &profile.containers {
         let checked = selected == Some(&container.id);
-        let mut choice = PopUpChoice::raw(container.name.clone(), checked, vec![])
-            .value(container.id.to_string());
-        choice.symbol = container.icon.clone().map(Into::into);
-        choices.push(choice);
+        choices.push(
+            PopUpChoice::raw(container.name.clone(), checked, vec![])
+                .value(container.id.to_string()),
+        );
     }
     let title = choices.iter().find(|c| c.checked)?.title.clone();
     let ui = ctx.ui.clone();
     let editor = fields.name.entity_id();
-    let update = move |open: bool, pick: Option<&PopUpChoice>, cx: &mut App| {
+    let update = move |open: bool, pick: Option<(usize, &PopUpChoice)>, cx: &mut App| {
         ui.update(cx, |ui, cx| {
             if let Some(fields) = ui.dialog.as_mut().map(Dialog::fields_mut)
                 && fields.name.entity_id() == editor
                 && let Some(field) = &mut fields.container
             {
                 field.open = open;
-                if let Some(choice) = pick.filter(|c| c.enabled) {
-                    field.selected = choice.value.as_deref().map(ContainerId::new);
+                if let Some((index, choice)) = pick.filter(|(_, c)| c.enabled) {
+                    field.selected = match choice.value.as_deref() {
+                        Some(id) => Some(Some(ContainerId::new(id))),
+                        None if has_parent_choice && index != 0 => Some(None),
+                        None => None,
+                    };
                 }
                 cx.notify();
             }
@@ -869,25 +915,24 @@ fn container_picker(ctx: &BarCtx, fields: &Fields) -> Option<AnyElement> {
         let close = update.clone();
         let width = super::popup::MENU_WIDTH;
         let panel = popover("bookmark-container-menu", ctx.glass, width, &ctx.p)
-            .occlude()
             .on_mouse_down_out(move |_, _, cx| close(false, None, cx))
             .children(choices.iter().cloned().enumerate().map(|(i, choice)| {
                 let pick = update.clone();
                 MenuRow::raw(("bookmark-container", i), choice.title.clone(), &ctx.p)
                     .checked(choice.checked)
                     .disabled(!choice.enabled)
-                    .on_click(move |_, _, cx| pick(false, Some(&choice), cx))
+                    .on_click(move |_, _, cx| pick(false, Some((i, &choice)), cx))
             }));
         deferred(anchored().snap_to_window().child(panel)).with_priority(9)
     });
     let host = ctx.host.clone();
     let button = PopUp::raw("bookmark-dialog-container", title, &ctx.p)
-        .label("Container")
+        .label(i18n::t("Container"))
         .on_click(move |_, window, cx| {
             let pick = update.clone();
             let items = choices.clone();
             if !pop_up_menu::show_native(&host, &choices, window, cx, move |i, _, cx| {
-                pick(false, items.get(i), cx);
+                pick(false, items.get(i).map(|choice| (i, choice)), cx);
             }) {
                 update(true, None, cx);
             }
@@ -895,7 +940,7 @@ fn container_picker(ctx: &BarCtx, fields: &Fields) -> Option<AnyElement> {
     Some(
         div()
             .mt(px(space::L))
-            .child(label("Container", ctx))
+            .child(label(i18n::t("Container"), ctx))
             .child(
                 div()
                     .debug_selector(|| "bookmark-dialog-field:Container".into())
@@ -1196,7 +1241,7 @@ pub fn render(
     let panel = crate::primitives::sheets::SheetFocus::new("bookmark-dialog", panel).on_dismiss(
         move |_, cx| {
             if escape_keeps {
-                done(&escape, cx);
+                dismiss_added(&escape, cx);
             } else {
                 close(&escape, cx);
             }
@@ -1211,7 +1256,7 @@ pub fn render(
         .when(!placed, |this| this.bg(p.scrim))
         .on_click(move |_, _, cx| {
             if dismiss_placed {
-                done(&dismiss, cx);
+                dismiss_added(&dismiss, cx);
             } else {
                 close(&dismiss, cx);
             }
