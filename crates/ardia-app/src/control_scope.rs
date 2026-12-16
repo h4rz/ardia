@@ -46,6 +46,7 @@ mod tests {
         "extensions.rs EXTENSIONS_LOAD_REPORTED",
         "extensions.rs STAGED_THIS_RUN",
         "handoff.rs NEXT",
+        "hosted_input.rs CLAIMED_WINDOW_CYCLE",
         "import.rs FOLDER_SAVES",
         "ipc.rs CONNECTIONS",
         "ipc.rs STAGED",
