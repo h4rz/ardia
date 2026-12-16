@@ -24,7 +24,6 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("restoreSession", "must be true or false"),
     ("restoreTabsUnloaded", "must be true or false"),
     ("separateDownloadFolders", "must be true or false"),
-    ("showDownloadsButton", "must be whenDownloads or always"),
     ("searchEngine", "must be a string"),
     ("searchSuggestions", "must be true or false"),
     ("commandBarHistory", "must be true or false"),
