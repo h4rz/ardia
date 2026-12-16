@@ -430,6 +430,11 @@ fn swipe_over_strip(browser: &Browser, cx: &mut TestAppContext, dx: f32) {
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::Began));
     for _ in 0..12 {
+        if crate::sidebar::motion_clock::stepped() {
+            let step = std::time::Duration::from_millis(125);
+            crate::sidebar::motion_clock::advance(step);
+            cx.executor().advance_clock(step);
+        }
         visual.simulate_event(swipe_event(at, dx, gpui::ScrollPhase::Changed));
     }
     visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::Ended));
@@ -450,6 +455,8 @@ fn a_swipe_over_the_tab_strip_switches_profile_like_the_old_strip(cx: &mut TestA
 
 #[gpui::test]
 fn two_swipes_over_the_tab_strip_reach_the_third_profile(cx: &mut TestAppContext) {
+    crate::sidebar::motion_clock::step_by_hand();
+    let _clock = SteppedClock;
     let (browser, _) = top_strip_profiles(cx, 0);
     browser.act(
         cx,
@@ -461,10 +468,15 @@ fn two_swipes_over_the_tab_strip_reach_the_third_profile(cx: &mut TestAppContext
     );
     browser.redraw(cx);
     let order = browser.state().profile_order.clone();
-    swipe_over_strip(&browser, cx, -40.0);
+    let strip = browser.bounds(cx, "tab-strip").expect("the strip");
+    let dx = -f32::from(strip.size.width) / 8.0;
+    swipe_over_strip(&browser, cx, dx);
     assert_eq!(profile_of(&browser), order[1]);
-    browser.settle_rows(cx);
-    swipe_over_strip(&browser, cx, -40.0);
+    let settle = std::time::Duration::from_secs(1);
+    crate::sidebar::motion_clock::advance(settle);
+    cx.executor().advance_clock(settle);
+    browser.redraw(cx);
+    swipe_over_strip(&browser, cx, dx);
     assert_eq!(profile_of(&browser), order[2]);
 }
 
