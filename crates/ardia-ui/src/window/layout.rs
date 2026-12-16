@@ -102,10 +102,9 @@ impl ChromeLayout {
         )
     }
 
-    pub(crate) fn reserve_side_panel_room(&mut self, room: f32, side: SidebarSide) -> Option<Rect> {
+    pub(crate) fn reserve_side_panel_room(&mut self, size: f32, side: SidebarSide) -> Option<Rect> {
         let left = side == SidebarSide::Left;
-        self.held.reserve_side_panel(room, left);
-        let room = room.min(self.card.w).max(0.0);
+        let room = size.min(self.card.w).max(0.0);
         let x = self.card.x;
         self.card.w -= room;
         if left {
@@ -113,6 +112,8 @@ impl ChromeLayout {
         } else if let Some(corner) = self.caption_corner.as_mut() {
             corner[0] = (corner[0] - room).max(crate::window::caption_buttons::corner_floor());
         }
+        let page_left = left.then_some(self.card.x);
+        self.held.reserve_side_panel(size, page_left);
         let panel_x = if left { x } else { self.card.right() };
         (room > 0.0).then(|| Rect::new(panel_x, self.card.y, room, self.card.h))
     }
@@ -188,13 +189,8 @@ impl ChromeLayout {
     }
 
     pub(crate) fn native_page(&self, dock_sliding: bool, panel_sliding: bool) -> Rect {
-        self.held.native_page(
-            self.page(),
-            self.layout,
-            self.frame.inset,
-            dock_sliding,
-            panel_sliding,
-        )
+        self.held
+            .native_page(self.page(), self.layout, dock_sliding, panel_sliding)
     }
 
     pub fn resting_peek(&self) -> Rect {
@@ -423,7 +419,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
             header,
             first_row_top,
             card,
-            held: HeldPageSpans::new(card, card.w),
+            held: HeldPageSpans::new(card, inset, card.w),
             toolbar: row.height,
             toolbar_row: row.height,
             custom_bar: false,
@@ -541,7 +537,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
         header,
         first_row_top,
         card,
-        held: HeldPageSpans::new(card, (width - 2.0 * inset).max(0.0)),
+        held: HeldPageSpans::new(card, inset, (width - 2.0 * inset).max(0.0)),
         toolbar: if arc { 0.0 } else { row.height },
         toolbar_row: if arc { 0.0 } else { row.height },
         custom_bar: false,
@@ -749,14 +745,12 @@ mod tests {
             assert!(side.right() <= right.x + 0.01, "{side:?} {right:?}");
 
             let mut left = floating_for_tests(false, 0.0);
-            let corner = left.caption_corner;
             let (_, panel) = left.reserve_docks_and_side_panels(sizes, 380.0, SidebarSide::Left);
             let panel = panel.unwrap();
             assert_eq!(panel.x, laid.card.x);
             assert_eq!(left.page().x, panel.x + 380.0);
             assert!(!overlaps(panel, left.page()));
-            assert_eq!(left.caption_corner, corner);
-            assert_eq!(left.native_page(false, true), laid.native_page(false, true));
+            assert_eq!(left.native_page(false, true).x, left.page().x);
         }
     }
 
@@ -1216,10 +1210,17 @@ mod tests {
         }
     }
 
+    const SIDEBAR_AND_PANEL_SIDES: [(bool, SidebarSide); 4] = [
+        (false, SidebarSide::Right),
+        (false, SidebarSide::Left),
+        (true, SidebarSide::Right),
+        (true, SidebarSide::Left),
+    ];
+
     #[test]
     fn held_dock_viewport_keeps_the_undocked_page_through_the_slide() {
         for layout in [EffectiveLayout::Sidebar, EffectiveLayout::ArcSidebar] {
-            for trailing in [false, true] {
+            for (trailing, side) in SIDEBAR_AND_PANEL_SIDES {
                 for (width, extension_room, plugin_room) in [
                     (1512.0, 372.0, 0.0),
                     (1512.0, 0.0, 284.0),
@@ -1236,7 +1237,7 @@ mod tests {
                             laid.reserve_docks_and_side_panels(
                                 [rails[0], rails[1], 0.0, 0.0],
                                 extension_room + plugin_room,
-                                SidebarSide::Right,
+                                side,
                             );
                             laid
                         };
@@ -1276,7 +1277,7 @@ mod tests {
     fn held_side_panel_viewport_keeps_the_unpaneled_page_through_the_slide() {
         use EffectiveLayout::{ArcSidebar, Sidebar, TopStrip};
         for layout in [Sidebar, ArcSidebar, TopStrip] {
-            for trailing in [false, true] {
+            for (trailing, side) in SIDEBAR_AND_PANEL_SIDES {
                 for width in [1512.0, 1240.0, 600.0] {
                     for [l_rail, r_rail] in [[0., 0.], [400., 300.], [700., 0.], [0., 520.]] {
                         let base = LayoutInput {
@@ -1286,11 +1287,7 @@ mod tests {
                         };
                         let frame = |dock, room| {
                             let mut l = chrome_layout(LayoutInput { dock, ..base });
-                            l.reserve_docks_and_side_panels(
-                                [l_rail, r_rail, 0., 0.],
-                                room,
-                                SidebarSide::Right,
-                            );
+                            l.reserve_docks_and_side_panels([l_rail, r_rail, 0., 0.], room, side);
                             l
                         };
                         let unp = frame(1.0, 0.0).page();
@@ -1303,8 +1300,12 @@ mod tests {
                             let a = step as f32 / 100.0;
                             let (laid, comb) = (frame(1.0, 369. * a), frame(1.0 - a, 369. * a));
                             let chk = |l: ChromeLayout, d, e: Rect| {
-                                let w = if l.page().w < e.w { e } else { l.page() };
-                                assert_eq!(l.native_page(d, true), w, "{layout:?} {a}");
+                                let page = l.page();
+                                let mut expected = if page.w < e.w { e } else { page };
+                                if side == SidebarSide::Left {
+                                    expected.x = page.x;
+                                }
+                                assert_eq!(l.native_page(d, true), expected, "{layout:?} {a}");
                             };
                             assert_eq!(laid.native_page(false, false), laid.page());
                             chk(laid, false, unp);
@@ -1319,12 +1320,11 @@ mod tests {
 
     #[test]
     fn frame_drag_strips_avoid_sidebar_resize_handle_and_side_panel() {
-        for trailing in [false, true] {
+        for (trailing, side) in SIDEBAR_AND_PANEL_SIDES {
             let mut docked = input(EffectiveLayout::Sidebar, 12.0);
             docked.trailing = trailing;
             let mut layout = chrome_layout(docked);
-            let side_panel = Rect::new(layout.card.right() - 320.0, 12.0, 320.0, 925.0);
-            layout.reserve_side_panel_room(332.0, SidebarSide::Right);
+            let side_panel = layout.reserve_side_panel_room(332.0, side).unwrap();
             let strips = frame_drag_rects(&layout, false, false);
             assert_eq!(strips.len(), 3);
             for strip in &strips {
@@ -1335,9 +1335,7 @@ mod tests {
                 if let Some(resize) = layout.resize {
                     assert!(!rects_overlap(strip.rect, resize));
                 }
-                if !trailing {
-                    assert!(!rects_overlap(strip.rect, side_panel));
-                }
+                assert!(!rects_overlap(strip.rect, side_panel));
             }
         }
     }

@@ -855,9 +855,6 @@ pub const ROWS: &[Row] = &[
     row("profiles.extensions", Profiles, "Extensions", "Installed extensions", Control::Custom(C::InstalledExtensions))
         .says("From the Chrome Web Store. Each profile has its own.")
         .keys("add ons plugins installed extensions install extension url add from a link developer mode load unpacked extension"),
-    row("profiles.extensionSidePanelSide", Profiles, "Extensions", "Side panel position", Segmented("extensionSidePanelSide", SIDEBAR_SIDES))
-        .says("Choose where extensions open their side panels.")
-        .keys("extension side panel left right move"),
     row("profiles.webStore", Profiles, "Extensions", "Get extensions", Button("Open Web Store", Act::ProfileUrl("https://chromewebstore.google.com")))
         .says("Add to Ardia installs into this profile.")
         .keys("install extension chrome web store"),
@@ -893,6 +890,9 @@ pub const ROWS: &[Row] = &[
         .says("Left, like Dia, or right, like Arc.")
         .keys("right left side position flip mirror sidebar on the right right sidebar arc")
         .when(When::Sidebar, ""),
+    row("tabs.extensionSidePanelSide", Tabs, "Layout", "Extension side panel", Segmented("extensionSidePanelSide", SIDEBAR_SIDES))
+        .says("Left or right of the page.")
+        .keys("extension side panel left right move chrome side panel position"),
     row("tabs.buttons", Tabs, "Layout", "Buttons", Control::Custom(C::Buttons))
         .explains("Hide Tabs and Clear in the sidebar.")
         .keys("toggle sidebar sidebar button hide tabs button show the hide tabs button clear unpinned tabs close all tabs clear today divider arc show clear button clear button"),

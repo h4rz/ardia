@@ -225,14 +225,16 @@ pub fn wrap_clipped_slot(el: El, x: f32, r: Rect, hx: f32, v: Rect, window: &Win
 pub(crate) struct HeldPageSpans([(f32, f32); 3]);
 
 impl HeldPageSpans {
-    pub(crate) fn new(card: Rect, uw: f32) -> Self {
-        Self([(0.0, uw), (card.x, card.w), (0.0, uw)])
+    pub(crate) fn new(card: Rect, inset: f32, uw: f32) -> Self {
+        Self([(inset, uw), (card.x, card.w), (inset, uw)])
     }
-    pub(crate) fn reserve_side_panel(&mut self, room: f32, left: bool) {
-        let (x, width) = &mut self.0[0];
+    pub(crate) fn reserve_side_panel(&mut self, room: f32, page_left: Option<f32>) {
+        let [(x, width), unpaneled, undocked] = &mut self.0;
         let room = room.min(*width);
-        if left {
+        if let Some(left) = page_left {
             *x += room;
+            unpaneled.0 = left;
+            undocked.0 = left;
         }
         *width -= room;
     }
@@ -243,10 +245,10 @@ impl HeldPageSpans {
             self.0[i].1 = (self.0[i].1 - l - r).max(0.0);
         }
     }
-    pub(crate) fn native_page(self, g: Rect, l: EffectiveLayout, i: f32, d: bool, p: bool) -> Rect {
+    pub(crate) fn native_page(self, g: Rect, l: EffectiveLayout, d: bool, p: bool) -> Rect {
         let (x, w) = match (d && l != EffectiveLayout::TopStrip, p) {
-            (true, true) => (i + self.0[2].0, self.0[2].1),
-            (true, false) => (i + self.0[0].0, self.0[0].1),
+            (true, true) => self.0[2],
+            (true, false) => self.0[0],
             (false, true) => self.0[1],
             (false, false) => return g,
         };
