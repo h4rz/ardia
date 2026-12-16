@@ -147,6 +147,30 @@ pub fn pick_key(has_key: bool, front_to_back: &[KeyCandidate]) -> Option<usize> 
     })
 }
 
+pub fn little_links_possible(
+    links_open_in_little_ardia: bool,
+    air_traffic: &ardia_state::air_traffic::AirTrafficConfig,
+) -> bool {
+    use ardia_state::air_traffic::OpenAs;
+    links_open_in_little_ardia
+        || air_traffic
+            .fallback
+            .as_ref()
+            .is_some_and(|target| target.open == OpenAs::LittleArdia)
+        || air_traffic
+            .rules
+            .iter()
+            .any(|rule| rule.enabled && rule.target.open == OpenAs::LittleArdia)
+}
+
+pub fn listed_for_activation(
+    expected: bool,
+    little_links_possible: impl FnOnce() -> bool,
+    list: impl FnOnce() -> Vec<Listed>,
+) -> Option<Vec<Listed>> {
+    (expected || little_links_possible()).then(list)
+}
+
 pub fn within(since: Option<std::time::Instant>, seconds: f64) -> bool {
     since.is_some_and(|at| at.elapsed().as_secs_f64() < seconds)
 }
@@ -286,6 +310,16 @@ mod mac {
 
     fn links_open_in_little_ardia() -> bool {
         coordinator().is_some_and(|c| c.store().snapshot().settings.open_links_in_little_ardia)
+    }
+
+    fn little_links_possible() -> bool {
+        coordinator().is_some_and(|c| {
+            let state = c.store().snapshot();
+            super::little_links_possible(
+                state.settings.open_links_in_little_ardia,
+                &state.air_traffic,
+            )
+        })
     }
 
     fn steady_browser(window: &AnyObject) -> bool {
@@ -447,25 +481,24 @@ mod mac {
 
     fn will_become_active() {
         release(false, true);
-        let on_screen = on_screen_windows();
-        let placements = placements(&on_screen);
-        let (expected, may_carry) = with(|order| {
+        let expected = with(|order| {
+            within(order.shortcut_at, ARRIVAL_PAIRING_SECONDS) || little_link_expected(order)
+        });
+        let on_screen = listed_for_activation(expected, little_links_possible, on_screen_windows);
+        let placements = on_screen.as_deref().map(placements).unwrap_or_default();
+        let may_carry = with(|order| {
             order.activation += 1;
             order.placements = placements;
             order.activated_at = None;
             order.kept_early = false;
-            let summoned = within(order.shortcut_at, ARRIVAL_PAIRING_SECONDS);
-            (
-                summoned || little_link_expected(order),
-                !order.placements.is_empty(),
-            )
+            !order.placements.is_empty()
         });
         let hold_pending = !expected
             && links_open_in_little_ardia()
             && may_carry
             && activated_without_windows()
             && !stage_manager_orders_windows()
-            && !window_manager_activated(&on_screen);
+            && !window_manager_activated(on_screen.as_deref().unwrap_or_default());
         with(|order| order.hold_pending = hold_pending);
         raise::allow();
         if expected || hold_pending {
@@ -1586,5 +1619,60 @@ mod tests {
         for (kept, field) in fields {
             assert_eq!(kept.field(), field, "{kept:?}");
         }
+    }
+
+    #[test]
+    fn activation_lists_windows_only_when_a_little_ardia_link_can_follow() {
+        use std::cell::Cell;
+        for (expected, possible, lists, asks) in [
+            (false, false, 0, 1),
+            (false, true, 1, 1),
+            (true, false, 1, 0),
+            (true, true, 1, 0),
+        ] {
+            let listed = Cell::new(0);
+            let asked = Cell::new(0);
+            let on_screen = listed_for_activation(
+                expected,
+                || {
+                    asked.set(asked.get() + 1);
+                    possible
+                },
+                || {
+                    listed.set(listed.get() + 1);
+                    vec![Listed {
+                        number: 1,
+                        owner: OWN,
+                        layer: 0,
+                        window_server: false,
+                    }]
+                },
+            );
+            assert_eq!(
+                listed.get(),
+                lists,
+                "expected={expected} possible={possible}"
+            );
+            assert_eq!(asked.get(), asks, "expected={expected} possible={possible}");
+            assert_eq!(on_screen.is_some(), lists == 1);
+        }
+    }
+
+    #[test]
+    fn little_links_are_possible_from_the_setting_or_a_little_ardia_route() {
+        use ardia_state::air_traffic::{AirTrafficConfig, OpenAs, Target};
+        let routed = |open| AirTrafficConfig {
+            fallback: Some(Target {
+                profile_id: None,
+                open,
+                group_key: None,
+            }),
+            ..AirTrafficConfig::default()
+        };
+        let none = AirTrafficConfig::default();
+        assert!(!little_links_possible(false, &none));
+        assert!(little_links_possible(true, &none));
+        assert!(!little_links_possible(false, &routed(OpenAs::Tab)));
+        assert!(little_links_possible(false, &routed(OpenAs::LittleArdia)));
     }
 }
