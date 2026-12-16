@@ -13,9 +13,10 @@ pub const TAB_FREEZING: &str = "InfiniteTabsFreezing";
 pub const FROZEN_TAB_MEMORY_POLL: &str = "MemoryMeasurementInFreezingPolicy";
 const DISABLED_FEATURES: &str = "MacAppCodeSignClone,DevToolsAcceptDebuggingConnections,AutofillAiWalletPrivatePasses,SettingsGlowupJourneys,AsyncLiveResize,MemoryMeasurementInFreezingPolicy,\
 OptimizationGuideModelDownloading,OptimizationGuideOnDeviceModel,OptimizationHints,OptimizationTargetPrediction,HistoryEmbeddings,SegmentationPlatform,\
-LensOverlay,Compose,TabOrganization,ShoppingList,BrowsingTopics,InterestGroupStorage,AttributionReportingCrossAppWeb";
+LensOverlay,Compose,TabOrganization,ShoppingList,BrowsingTopics,InterestGroupStorage,AttributionReportingCrossAppWeb,ScalableFrameEviction,TabHoverCardImages";
 const ENABLED_FEATURES: &str = "WebContentsDiscard,BrowserInitiatedAutomaticPictureInPicture,MacOcclusionForceShutoff,HoldCompositorWhileOccluded:hold_for/120s,V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,\
-ImprovedStartupBestEffortDelay:StartupDelayStopOnLoadingTimedOut/true,CPUMeasurementInFreezingPolicy:freezing_visible_protection_time/0s";
+ImprovedStartupBestEffortDelay:StartupDelayStopOnLoadingTimedOut/true,CPUMeasurementInFreezingPolicy:freezing_visible_protection_time/0s,\
+LazyKeyedServiceInstantiation,DeferSpellcheckInitialization";
 pub const UNFOCUSED_FULL_SCREEN_REFUSAL: &str = "SuppressFullscreenFromUnfocusedView";
 pub const NATIVE_SHARE_PICKER: &str = "UseSCContentSharingPicker";
 pub const MIDDLE_CLICK_AUTOSCROLL: &str = "HeliumMiddleClickAutoscroll";
@@ -566,10 +567,23 @@ mod tests {
             "InterestGroupStorage",
             "Compose",
             "LensOverlay",
+            "ScalableFrameEviction",
+            "TabHoverCardImages",
         ] {
             assert!(
                 disabled.contains(&service.to_owned()),
                 "{service} stays off"
+            );
+        }
+        let enabled = enabled_features(&LaunchOptions::new("/tmp/x").to_args());
+        for lazy in [
+            "LazyKeyedServiceInstantiation",
+            "DeferSpellcheckInitialization",
+        ] {
+            assert!(enabled.contains(&lazy.to_owned()), "{lazy} is on");
+            assert!(
+                !disabled.contains(&lazy.to_owned()),
+                "{lazy} is not also off"
             );
         }
         for kept in [
