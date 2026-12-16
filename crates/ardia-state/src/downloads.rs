@@ -243,8 +243,12 @@ impl FileIdentity {
         Self::of_file(&file)
     }
 
+    pub fn device_and_inode(self) -> [u64; 2] {
+        [self.device, self.inode]
+    }
+
     pub fn same_file(&self, other: &FileIdentity) -> bool {
-        self.device == other.device && self.inode == other.inode
+        self.device_and_inode() == other.device_and_inode()
     }
 }
 

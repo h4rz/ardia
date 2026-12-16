@@ -10,8 +10,23 @@ struct DownloadItem: Decodable {
   let paused: Bool
   let blocked: Bool
   let done: Bool
+  let drag: Bool?
+  let recorded: [UInt64]?
   let exists: Bool
   let downloading: Bool
+
+  func verifiedURL() -> URL? {
+    guard !path.utf8.contains(0) else { return nil }
+    let links = recorded == nil ? O_NOFOLLOW_ANY : O_NOFOLLOW
+    let fd = Darwin.open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | links)
+    guard fd >= 0 else { return nil }
+    defer { Darwin.close(fd) }
+    var info = stat()
+    guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+    let identity = [UInt64(truncatingIfNeeded: info.st_dev), info.st_ino]
+    if let recorded, recorded != identity { return nil }
+    return URL(fileURLWithPath: path, isDirectory: false)
+  }
 }
 
 struct DownloadsBody: Decodable {
@@ -65,6 +80,9 @@ final class DownloadsPanel {
 
   func refresh(with next: DownloadsBody) -> Bool {
     guard Self.structure(of: next) == structure else { return false }
+    guard body.items.elementsEqual(next.items, by: {
+      $0.path == $1.path && $0.drag == $1.drag && $0.recorded == $1.recorded
+    }) else { return false }
     body = next
     next.items.forEach { rows[$0.id]?.update($0) }
     return true
@@ -252,6 +270,10 @@ final class DownloadsPanel {
       highlights: true)
     row.onHover = { hovering in reveal?.animator().alphaValue = hovering ? 1 : 0 }
     if item.done { row.onClick = { [press = self.press] in press("open:\(item.id)") } }
+    if item.done, item.drag == true {
+      row.dragFile = item.verifiedURL
+      row.onDrag = { [press = self.press] in press("downloads-drag") }
+    }
     row.onSecondary = { [secondary = self.secondary] in secondary("row:\(item.id)") }
     row.setAccessibilityElement(true)
     row.setAccessibilityLabel("\(item.name), \(item.status)")

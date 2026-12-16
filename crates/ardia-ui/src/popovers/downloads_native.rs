@@ -1,6 +1,6 @@
 use ardia_engine::DownloadCommand;
 use ardia_state::Action;
-use ardia_state::downloads::DownloadState;
+use ardia_state::downloads::{DownloadState, FileIdentity};
 use ardia_state::windows::Popover;
 
 use super::downloads::{
@@ -9,6 +9,7 @@ use super::downloads::{
 };
 use crate::msg::{MenuTarget, Msg};
 use crate::pages::downloads::file_exists;
+use crate::primitives::file_drag;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
@@ -18,6 +19,8 @@ struct NativeRow {
     name: String,
     status: String,
     path: String,
+    drag: bool,
+    recorded: Option<[u64; 2]>,
     progress: Option<f32>,
     #[serde(flatten)]
     held: Held,
@@ -119,6 +122,10 @@ pub fn native_wanted(c: &Chrome) -> crate::native_popover::Wanted {
                     status_line(download, exists)
                 },
                 path: download.path.clone(),
+                drag: done
+                    && file_drag::draggable_download(download)
+                    && !file_drag::rejected(std::path::Path::new(&download.path)),
+                recorded: download.file.map(FileIdentity::device_and_inode),
                 progress: (downloading && !blocked).then_some(progress.max(PROGRESS_MIN)),
                 held: Held {
                     paused: download.paused,
@@ -134,6 +141,10 @@ pub fn native_wanted(c: &Chrome) -> crate::native_popover::Wanted {
         .items
         .iter()
         .any(|d| d.state != DownloadState::Downloading);
+    presses.insert(
+        "downloads-drag".to_owned(),
+        vec![Msg::Count("download_files_dragged_out")],
+    );
     presses.insert(
         CLEAR.to_owned(),
         vec![
