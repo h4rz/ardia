@@ -41,7 +41,10 @@ mod tests {
         "control_signals.rs ASLEEP",
         "control_workspace.rs LAST_USAGE_READ",
         "coordinator.rs QUIT_ATTEMPTS",
-        "engine_cli_counts.rs SEEN",
+        "extensions.rs BOOKS",
+        "extensions.rs EXTENSIONS_KNOWN",
+        "extensions.rs EXTENSIONS_LOAD_REPORTED",
+        "extensions.rs STAGED_THIS_RUN",
         "handoff.rs NEXT",
         "import.rs FOLDER_SAVES",
         "ipc.rs CONNECTIONS",
@@ -154,19 +157,30 @@ mod tests {
         }
     }
 
-    fn type_definitions(files: &[(std::path::PathBuf, String)]) -> HashMap<&str, &str> {
+    fn type_definitions(
+        files: &[(std::path::PathBuf, String)],
+    ) -> Vec<HashMap<&str, Option<&str>>> {
         let alias =
             Regex::new(r"(?m)^\s*(?:pub(?:\([^)]+\))? )?type (\w+)(?:<[^=]*>)?\s*=\s*([^;]+);")
                 .unwrap();
         let tuple = Regex::new(r"(?m)^\s*(?:pub(?:\([^)]+\))? )?struct (\w+)(\(.*\));").unwrap();
-        let mut definitions = HashMap::new();
-        for (_, text) in files {
-            for captures in alias.captures_iter(text).chain(tuple.captures_iter(text)) {
-                let (_, [name, body]) = captures.extract();
-                definitions.insert(name, body);
-            }
-        }
-        definitions
+        let named = Regex::new(r"(?m)^\s*(?:pub(?:\([^)]+\))? )?(?:struct|enum|union|trait) (\w+)")
+            .unwrap();
+        files
+            .iter()
+            .map(|(_, text)| {
+                let mut local = HashMap::new();
+                for captures in named.captures_iter(text) {
+                    let (_, [name]) = captures.extract();
+                    local.insert(name, None);
+                }
+                for captures in alias.captures_iter(text).chain(tuple.captures_iter(text)) {
+                    let (_, [name, body]) = captures.extract();
+                    local.insert(name, Some(body));
+                }
+                local
+            })
+            .collect()
     }
 
     fn process_wide_collections(root: &std::path::Path) -> Vec<String> {
@@ -181,8 +195,14 @@ mod tests {
             .filter_map(|path| std::fs::read_to_string(&path).ok().map(|text| (path, text)))
             .collect();
         let definitions = type_definitions(&files);
+        let shared: HashMap<_, _> = definitions
+            .iter()
+            .flatten()
+            .filter_map(|(&name, &body)| body.map(|body| (name, body)))
+            .collect();
+        let declaration = Regex::new(r"^(?:pub(?:\([^)]+\))? )?static ([^:]+):(.*)$").unwrap();
         let mut found = Vec::new();
-        for (file, text) in &files {
+        for ((file, text), local) in files.iter().zip(definitions) {
             let relative = if let Ok(path) = file.strip_prefix(&webkit) {
                 std::path::Path::new("webkit").join(path)
             } else if let Ok(path) = file.strip_prefix(&state) {
@@ -192,7 +212,8 @@ mod tests {
             };
             let relative = relative.to_string_lossy().replace('\\', "/");
             let mut thread_local_depth: usize = 0;
-            for line in text.lines().map(str::trim_start) {
+            let mut lines = text.lines().map(str::trim_start);
+            while let Some(line) = lines.next() {
                 if thread_local_depth > 0
                     || line.starts_with("thread_local!")
                     || line.starts_with("std::thread_local!")
@@ -202,19 +223,28 @@ mod tests {
                         thread_local_depth.saturating_sub(line.matches('}').count());
                     continue;
                 }
-                let Some(rest) = ["pub(crate) static ", "pub static ", "static "]
-                    .iter()
-                    .find_map(|lead| line.strip_prefix(lead))
-                else {
+                let Some(captures) = declaration.captures(line) else {
                     continue;
                 };
-                let Some((name, ty)) = rest.split_once(':') else {
-                    continue;
-                };
-                let declared = ty.split_once('=').map_or(ty, |(ty, _)| ty);
-                let mut ty = declared.to_owned();
+                let (_, [name, first]) = captures.extract();
+                let mut declared = first.to_owned();
+                while !declared.contains(['=', ';']) {
+                    let Some(next) = lines.next() else {
+                        break;
+                    };
+                    declared.push(' ');
+                    declared.push_str(next);
+                }
+                if let Some(end) = declared.find(['=', ';']) {
+                    declared.truncate(end);
+                }
+                let mut ty = declared.clone();
                 for word in declared.split(|c: char| !c.is_alphanumeric() && c != '_') {
-                    if let Some(body) = definitions.get(word) {
+                    if let Some(body) = local
+                        .get(word)
+                        .copied()
+                        .unwrap_or_else(|| shared.get(word).copied())
+                    {
                         ty.push(' ');
                         ty.push_str(body);
                     }
@@ -223,6 +253,7 @@ mod tests {
                     "HashMap<",
                     "BTreeMap<",
                     "HashSet<",
+                    "BTreeSet<",
                     "VecDeque<",
                     "Vec<",
                     "Book>",
@@ -252,7 +283,7 @@ mod tests {
         let mut gone = KNOWN_PROCESS_WIDE.to_vec();
         let mut added = Vec::new();
         for entry in &found {
-            if let Ok(index) = gone.binary_search(&entry.as_str()) {
+            if let Some(index) = gone.iter().position(|known| *known == entry) {
                 gone.remove(index);
             } else {
                 added.push(entry);
