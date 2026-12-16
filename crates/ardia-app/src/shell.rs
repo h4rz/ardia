@@ -229,8 +229,10 @@ impl Shell {
         }
     }
 
-    fn follow_interface_scale(&mut self, cx: &mut App) {
-        ardia_ui::scale::sync(&self.coordinator.store().snapshot(), cx);
+    fn follow_interface_settings(&mut self, cx: &mut App) {
+        let snapshot = self.coordinator.store().snapshot();
+        ardia_ui::scale::sync(&snapshot, cx);
+        ardia_ui::look::set_reduce_motion_setting(snapshot.settings.reduce_motion, cx);
         let now = ardia_ui::scale::current();
         let was = std::mem::replace(&mut self.interface_scale, now);
         if (now - was).abs() <= f32::EPSILON {
@@ -261,7 +263,7 @@ impl Shell {
     pub fn run_pump(&mut self, cx: &mut App) -> bool {
         follow_platform_focus(&self.coordinator, cx);
         self.follow_key_utility(cx);
-        self.follow_interface_scale(cx);
+        self.follow_interface_settings(cx);
         if self.apply_effects(cx) {
             return true;
         }
@@ -2435,7 +2437,9 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[gpui::test]
-    fn the_shell_follows_interface_size_before_any_window_draws(cx: &mut gpui::TestAppContext) {
+    fn the_shell_follows_interface_size_and_reduce_motion_before_any_window_draws(
+        cx: &mut gpui::TestAppContext,
+    ) {
         use std::sync::Arc;
 
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
@@ -2456,13 +2460,16 @@ mod tests {
         ardia_ui::scale::set(1.0);
         let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
         app.dispatch_action(Action::UpdateSettings {
-            patch: SettingsPatch::new().set("interfaceScale", 1.25),
+            patch: SettingsPatch::new()
+                .set("interfaceScale", 1.25)
+                .set("reduceMotion", "on"),
             from_sync: false,
         })
         .expect("saved");
-        cx.update(|cx| shell.follow_interface_scale(cx));
+        cx.update(|cx| shell.follow_interface_settings(cx));
         assert_eq!(shell.interface_scale, 1.25);
         assert_eq!(ardia_ui::scale::current(), 1.25);
+        assert!(cx.update(|cx| cx.reduce_motion()));
         ardia_ui::scale::set(1.0);
     }
 

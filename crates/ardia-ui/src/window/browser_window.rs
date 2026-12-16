@@ -694,7 +694,6 @@ impl BrowserWindowView {
 
     fn sync_app_appearance(&mut self, cx: &mut App) {
         crate::primitives::hover_fill::set_press_motion(self.state.settings.press_motion, cx);
-        crate::look::set_reduce_motion_setting(self.state.settings.reduce_motion, cx);
         let setting = self.state.settings.appearance;
         if self.app_appearance != Some(setting) {
             self.app_appearance = Some(setting);

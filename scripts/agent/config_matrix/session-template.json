@@ -124,6 +124,7 @@
   "commandBarPlacement": "field",
   "commandBarStart": {},
   "pressMotion": "still",
+  "reduceMotion": "system",
   "folderStyle": "profile",
   "liveFolderIcon": "folder",
   "spacesFollowAppearance": true,

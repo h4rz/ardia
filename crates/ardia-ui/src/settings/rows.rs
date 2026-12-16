@@ -564,7 +564,7 @@ const MODES: Cards = &[
 ];
 const STYLES: Cards = &[("glass", "Glass", ""), ("classic", "Classic", "")];
 const GLOWS: Options = &[("full", "Full"), ("soft", "Soft"), ("off", "Off")];
-const REDUCE_MOTION: Options = &[("system", "Match system"), ("on", "On"), ("off", "Off")];
+const REDUCE_MOTION: Options = &[("system", "Match System"), ("on", "On"), ("off", "Off")];
 const WINDOW_BUTTONS: Options = &[
     ("native", "Native"),
     ("trafficLights", "Traffic lights"),
@@ -1036,7 +1036,7 @@ pub const ROWS: &[Row] = &[
         .keys("ring outline outlined border fill filled top apps pinned tile pinned tab selected tile active tile white ring classic")
         .when(When::Outlines, ""),
     row("appearance.reduceMotion", Appearance, "Look", "Reduce motion", Popup("reduceMotion", REDUCE_MOTION))
-        .says("On makes tab clicks and sidebar moves instant.")
+        .says("Match System follows the system setting. On makes tab clicks and sidebar row moves instant.")
         .keys("reduce motion animation animations motion accessibility a11y instant fade slide still vestibular"),
     row("appearance.appIcon", Appearance, "Look", "App Icon", Control::Custom(C::AppIcon))
         .says(APP_ICON_PLACES)

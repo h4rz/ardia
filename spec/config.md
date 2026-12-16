@@ -193,11 +193,15 @@ you type. It has no Settings row: plugins (github.com/ardia-browser/plugins) and
   Telemetry: `settings_snapshot` carries `setting_commandBarStart_hidePinned`, `_hideTopApps` and `_limit` with their
   defaults.
 
-### Press motion and folder style
+### Reduce motion
 
 `settings.reduceMotion` is **Settings > Appearance > Reduce motion**. `"system"` (the default) follows macOS Reduce
-Motion. `"on"` always reduces motion in Ardia, so tabs respond without a press animation and sidebar rows move
-without sliding. `"off"` ignores macOS Reduce Motion. The choice applies at once and stays on this Mac.
+Motion. `"on"` always reduces motion in Ardia's interface, so tabs respond without a press animation, hover
+highlights switch without a fade and sidebar rows move without sliding. `"off"` keeps that motion when macOS Reduce
+Motion is on. The choice applies at once, in every window, and stays on this Mac. Web pages and Picture in Picture
+still follow macOS Reduce Motion.
+
+### Press motion and folder style
 
 `settings.pressMotion`, `settings.folderStyle` and `settings.liveFolderIcon` bring back how 0.2.47-nightly.6 felt and looked. They have no
 Settings row: plugins (github.com/ardia-browser/plugins, `nightly6-feel`) and people write them here.
