@@ -350,6 +350,10 @@ mod tests {
         assert!(book.apply(&tab, &failed, false, None));
         assert!(book.overlay(&tab).crashed);
         assert!(book.overlay(&tab).launch_failed);
+        assert!(book.apply(&tab, &gone, false, None));
+        assert!(book.overlay(&tab).crashed);
+        assert!(!book.overlay(&tab).launch_failed);
+        assert!(book.apply(&tab, &failed, false, None));
         assert!(book.apply(&tab, &reload, false, None));
         assert!(!book.overlay(&tab).crashed);
         assert!(!book.overlay(&tab).launch_failed);

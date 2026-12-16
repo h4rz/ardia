@@ -1272,7 +1272,11 @@ fn crashed_page(c: &Chrome, page: Rect, tab: &TabId, overlay: &PageOverlay) -> A
         (
             "sad-tab-launch-failed",
             crate::i18n::t("Ardia couldn't open this page"),
-            crate::i18n::t("Restarting Ardia usually fixes this."),
+            if overlay.can_restart {
+                crate::i18n::t("Restarting Ardia usually fixes this.")
+            } else {
+                crate::i18n::t("Quitting and reopening Ardia usually fixes this.")
+            },
             PushButton::new("sad-tab-try-again", "Try Again", p),
         )
     } else {

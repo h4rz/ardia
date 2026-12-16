@@ -346,10 +346,10 @@ pub fn relaunch(target: &RelaunchTarget) {
         Ok(())
     });
     match started {
-        Ok(()) => ardia_telemetry::counts::count("gpu_fallback_relaunch_waiters_started"),
+        Ok(()) => ardia_telemetry::counts::count("app_relaunch_waiters_started"),
         Err(problem) => {
-            ardia_telemetry::counts::count("gpu_fallback_relaunch_waiter_failures");
-            log::warn!("couldn't start the relaunch after the graphics fallback: {problem}");
+            ardia_telemetry::counts::count("app_relaunch_waiter_failures");
+            log::warn!("couldn't start the relaunch: {problem}");
         }
     }
 }
@@ -361,7 +361,7 @@ pub fn relaunch_if_chosen(app: &AppCoordinator) {
     let target = app.bridge.lock().gpu_access.target.clone();
     match target {
         Some(target) => relaunch(&target),
-        None => log::warn!("no app bundle to relaunch after the graphics fallback"),
+        None => log::warn!("no app bundle to relaunch"),
     }
 }
 
@@ -515,7 +515,9 @@ fn check(app: &AppCoordinator) -> Check {
 }
 
 pub fn start(app: &Arc<AppCoordinator>, config: &LaunchConfig) {
-    let chosen = chosen_at_launch(&config.launch_options().to_args());
+    if chosen_at_launch(&config.launch_options().to_args()) {
+        return;
+    }
     let target = std::env::current_exe()
         .ok()
         .zip(std::env::current_dir().ok())
@@ -524,9 +526,6 @@ pub fn start(app: &Arc<AppCoordinator>, config: &LaunchConfig) {
         let mut bridge = app.bridge.lock();
         let gpu = &mut bridge.gpu_access;
         gpu.target = target;
-        if chosen {
-            return;
-        }
         gpu.enabled = true;
         if gpu.watching || matches!(gpu.notice, Notice::Answered) {
             false
