@@ -2628,14 +2628,20 @@ phone. The owner chose Phonon over Apple's voices and Kokoro, and the model must
   `f72408f2…6579`). It unpacks to `TalkToMe/`: the three Core ML models compiled to `.mlmodelc`, `host.safetensors`,
   `tokenizer.json`, a pruned `bundle.json` and six voices (Harper, Juniper, Miles and Preston, American; Maeve and
   Hugh, British), 156 MB installed. The models are compiled on the Mac, so the phone never compiles or writes beside
-  them (`Phonon` compiles only a `.mlpackage` with no `.mlmodelc` beside it). The URL, size and SHA-256 are pinned
-  together in `VoiceDownload` in `packages/phone/ios/VoiceDownload.swift`. Turning Talk to Me on downloads it with a
-  foreground `URLSession` download task into `Application Support/TalkToMe-incoming-<uuid>/`, checks the byte count and
-  the SHA-256 (CryptoKit, streamed in 4 MB reads), unpacks it with AppleArchive into the same folder, writes
-  `voice.sha256` into the unpacked `TalkToMe/`, and moves it to `Application Support/TalkToMe` in one step (replacing
-  an older one), excluded from backup; the archive and the incoming folder are then deleted. A wrong size or hash
-  deletes the archive and fails. The voice counts as in only when that folder's `bundle.json` is there and its
-  `voice.sha256` matches the pinned one, so pinning a new voice treats the old folder as absent and deletes it.
+  them (`Phonon` compiles only a `.mlpackage` with no `.mlmodelc` beside it). `VoiceDownload` in
+  `packages/phone/ios/VoiceDownload.swift` pins the archive URL and size and the SHA-256 hashes of the archive and
+  `bundle.json`. Turning Talk to Me on starts a foreground `URLSession` download into
+  `Application Support/TalkToMe-incoming-<uuid>/`. Ardia checks the archive's byte count and SHA-256 (CryptoKit,
+  streamed in 4 MB reads), then unpacks it with AppleArchive. Ardia checks every extracted
+  file against the pinned manifest before it syncs the files, then the directories deepest first (`F_FULLFSYNC`
+  with `fsync` as a fallback). It writes and syncs the archive hash in `voice.sha256`, syncs the staged folder,
+  moves it into `Application Support/TalkToMe` in one step and syncs `Application Support`. Ardia excludes the voice
+  from backup and deletes the archive and incoming folder. Each install check requires a matching marker and
+  manifest, exactly the listed files at their listed sizes and only their parent directories. Ardia refuses symlinks
+  at `Application Support`, at `TalkToMe` or inside it. Before loading the models, Ardia checks every listed file's
+  SHA-256 off the main thread once per launch and again if a file's size, modification time or inode changes.
+  Installation counts as that launch's check. If verification fails, Ardia removes the copy and downloads it again
+  when Talk to Me is on.
   Nothing downloads before the switch, and the app binary carries no part of the voice. No App ID, extension, App
   Store Connect upload or TestFlight is involved: development, ad hoc and simulator builds download it the same way.
   `apps/phone/ios/TalkToMe/build-voice` makes the archive: it fetches `phonon-31m-en-coreml.zip` from xn-ptts' v0.7.1
@@ -7122,7 +7128,8 @@ This was `docs/ios.md`'s, for main's SwiftUI app; since the clean-up the workflo
   ```
 
   Use a new tag (never replace a published asset, since older apps pin its hash), then update `url`, `bytes` and
-  `sha256` in `VoiceDownload` (`packages/phone/ios/TalkToMe.swift`) with what `build-voice` printed. Phones that had
+  `sha256` in `packages/phone/ios/VoiceDownload.swift` with the new URL and the values `build-voice` printed.
+  Set `manifestSha256` to the SHA-256 of `stage/TalkToMe/bundle.json` under the output directory. Phones that had
   the old voice download the new one the next time Talk to Me is on.
 - **The workflow** (`.github/workflows/ios-release.yml`). What each mode touches in App Store Connect:
   - `mode=status` only reads: the app record, App IDs, devices, certificates, profiles, builds, App Store versions

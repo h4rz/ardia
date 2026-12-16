@@ -340,12 +340,18 @@ final class TalkToMe {
 
   private func loadSpeaker() async throws -> TalkSpeaker {
     try await speakerLoad.load(
-      input: {
-        guard let directory = modelsDirectory() else { throw CancellationError() }
-        return (directory: directory, voice: voice)
-      },
+      input: { (override: overrideDirectory(), voice: voice) },
       make: { input in
-        try await TalkSpeaker.load(models: input.directory, voice: input.voice)
+        if let directory = input.override { return try await TalkSpeaker.load(models: directory, voice: input.voice) }
+        let directory = await Task.detached(priority: .userInitiated) { VoiceDownload.verifiedInstallation() }.value
+        guard !Task.isCancelled, self.isReady else { throw CancellationError() }
+        guard let directory else {
+          VoiceDownload.remove()
+          self.download = .absent(bytes: VoiceDownload.bytes)
+          self.refresh()
+          throw VoiceDownload.Problem.noModels
+        }
+        return try await TalkSpeaker.load(models: directory, voice: input.voice)
       },
       configure: { self.configure($0) }
     )
@@ -488,10 +494,6 @@ final class TalkToMe {
     guard PhoneTestBuild.isOn, let path = UserDefaults.standard.string(forKey: modelsOverrideKey), !path.isEmpty else { return nil }
     let url = URL(fileURLWithPath: path, isDirectory: true)
     return FileManager.default.fileExists(atPath: url.appending(path: "bundle.json").path) ? url : nil
-  }
-
-  private func modelsDirectory() -> URL? {
-    overrideDirectory() ?? VoiceDownload.installed()
   }
 
   static func folderSize(_ url: URL) -> Int? {
