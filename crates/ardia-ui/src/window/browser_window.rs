@@ -25,8 +25,8 @@ use gpui::{
 use crate::chrome_slots::{Portal, SlotId};
 use crate::content::find_bar::{find_bar, fit_split_finds};
 use crate::content::held_viewport::{
-    Raster, docked_corners_in, gliding_split_geometry, held_attach_pane, visible_devtools_rect,
-    wrap_clipped_slot,
+    Raster, docked_corners_in, gliding_split_geometry, held_attach_pane, hold_glide,
+    visible_devtools_rect, wrap_clipped_slot,
 };
 use crate::content::peek_overlay::peek_overlay;
 use crate::content::split_view::{resized, split_view};
@@ -5232,9 +5232,12 @@ impl BrowserWindowView {
                 }
                 if viewport.w <= rect.w {
                     let bounds = Rect::new(page.x + rect.x, page.y + rect.y, rect.w, rect.h);
-                    return super::client_frame::slide_page(window, chrome.layout, bounds, element);
+                    let el =
+                        super::client_frame::slide_page(window, chrome.layout, bounds, element);
+                    return hold_glide(el, rect, viewport);
                 }
-                wrap_clipped_slot(element, page.x, rect, held_origin.x, viewport, window)
+                let el = wrap_clipped_slot(element, page.x, rect, held_origin.x, viewport, window);
+                hold_glide(el, rect, viewport)
             };
             let live = web(page_view, devtools, dt_layout, slots);
             if let Some(old) = natives
@@ -5287,24 +5290,7 @@ impl BrowserWindowView {
                             .iter()
                             .find_map(|(view, rect)| (view == &id).then_some(*rect))
                             .unwrap_or(rect);
-                        let bounds = Rect {
-                            h: viewport.h,
-                            ..rect
-                        };
-                        let content = slot(tab, bounds, viewport);
-                        let content = if glide.overhang > 0.0 {
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right_0()
-                                .top_0()
-                                .bottom(px(rect.h - viewport.h))
-                                .child(content)
-                                .into_any_element()
-                        } else {
-                            content
-                        };
-                        Some((id, rect, content))
+                        Some((id, rect, slot(tab, rect, viewport)))
                     })
                     .collect();
                 split_view(

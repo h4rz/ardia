@@ -235,6 +235,19 @@ pub fn wrap_clipped_slot(el: El, x: f32, r: Rect, hx: f32, v: Rect, window: &Win
     outer.child(inner).into_any_element()
 }
 
+pub fn hold_glide(el: El, pane: Rect, vp: Rect) -> El {
+    if vp.h <= pane.h {
+        return el;
+    }
+    let held = div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .top_0()
+        .h(gpui::px(vp.h));
+    held.child(el).into_any_element()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct HeldPageSpans([(f32, f32); 3]);
 
