@@ -103,6 +103,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "compactToolbar",
     "addressBarButtons",
     "addressBarAction",
+    "toolbarLook",
     "borderlessMode",
     "tabCornerRadius",
     "minimalismMode",
