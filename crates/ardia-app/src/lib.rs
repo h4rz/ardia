@@ -4,6 +4,7 @@ pub mod adopt;
 pub mod app_commands;
 pub mod app_icon_choice;
 pub(crate) mod app_icon_theme;
+pub mod app_icon_variants;
 pub mod app_icons;
 pub mod app_link_tabs;
 pub mod approval_notices;

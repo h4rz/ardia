@@ -8,115 +8,7 @@ pub const DEFAULTS_KEY: &str = "ACAppIcon";
 
 pub const PREVIEW_PIXELS: isize = 112;
 
-pub struct Variant {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub flat: bool,
-    pub artwork: Option<&'static [u8]>,
-}
-
-macro_rules! art {
-    ($name:literal) => {
-        Some(include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/resources/app-icons/",
-            $name,
-            ".png"
-        )) as &'static [u8])
-    };
-}
-
-pub const DEFAULT_ARTWORK: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/resources/AppIcon.appiconset/icon_128x128_2x.png"
-));
-
-pub const VARIANTS: [Variant; 14] = [
-    Variant {
-        id: "default",
-        name: "Default",
-        flat: false,
-        artwork: None,
-    },
-    Variant {
-        id: "midnight",
-        name: "Midnight",
-        flat: false,
-        artwork: art!("midnight"),
-    },
-    Variant {
-        id: "daylight",
-        name: "Daylight",
-        flat: false,
-        artwork: art!("daylight"),
-    },
-    Variant {
-        id: "plum",
-        name: "Plum",
-        flat: false,
-        artwork: art!("plum"),
-    },
-    Variant {
-        id: "ocean",
-        name: "Ocean",
-        flat: false,
-        artwork: art!("ocean"),
-    },
-    Variant {
-        id: "mono",
-        name: "Mono",
-        flat: false,
-        artwork: art!("mono"),
-    },
-    Variant {
-        id: "noir",
-        name: "Noir",
-        flat: false,
-        artwork: art!("noir"),
-    },
-    Variant {
-        id: "default-flat",
-        name: "Default",
-        flat: true,
-        artwork: art!("default-flat"),
-    },
-    Variant {
-        id: "midnight-flat",
-        name: "Midnight",
-        flat: true,
-        artwork: art!("midnight-flat"),
-    },
-    Variant {
-        id: "daylight-flat",
-        name: "Daylight",
-        flat: true,
-        artwork: art!("daylight-flat"),
-    },
-    Variant {
-        id: "plum-flat",
-        name: "Plum",
-        flat: true,
-        artwork: art!("plum-flat"),
-    },
-    Variant {
-        id: "ocean-flat",
-        name: "Ocean",
-        flat: true,
-        artwork: art!("ocean-flat"),
-    },
-    Variant {
-        id: "mono-flat",
-        name: "Mono",
-        flat: true,
-        artwork: art!("mono-flat"),
-    },
-    Variant {
-        id: "noir-flat",
-        name: "Noir",
-        flat: true,
-        artwork: art!("noir-flat"),
-    },
-];
+pub use crate::app_icon_variants::{DEFAULT_ARTWORK, VARIANTS, Variant};
 
 pub fn known(id: &str) -> bool {
     VARIANTS.iter().any(|variant| variant.id == id)
@@ -1538,8 +1430,9 @@ mod tests {
     #[test]
     fn variants_match_the_old_list_and_unknown_ids_fall_back() {
         let ids: Vec<&str> = VARIANTS.iter().map(|variant| variant.id).collect();
-        assert_eq!(ids.len(), 14);
+        assert_eq!(ids.len(), 15);
         assert_eq!(ids[0], "default");
+        assert_eq!(ids[14], "original");
         assert_eq!(VARIANTS.iter().filter(|variant| variant.flat).count(), 7);
         assert!(VARIANTS.iter().skip(1).all(|variant| {
             variant
@@ -1547,6 +1440,7 @@ mod tests {
                 .is_some_and(|art| art.starts_with(b"\x89PNG"))
         }));
         assert_eq!(checked(Some("plum")), "plum");
+        assert_eq!(checked(Some("original")), "original");
         assert_eq!(checked(Some("nope")), "default");
         assert_eq!(checked(None), "default");
     }
