@@ -173,6 +173,7 @@ fn keeps_lights_gap(c: &Chrome) -> bool {
         return !c.layout.lights_in_toolbar();
     }
     crate::window::caption_buttons::platform() == Platform::Mac
+        && !c.layout.toolbar_owns_lights()
         && !c.layout.page_full_screen
         && c.state.settings.full_screen_window_buttons
             == ardia_state::settings::FullScreenWindowButtons::Sidebar
@@ -903,7 +904,7 @@ pub fn header(c: &Chrome) -> AnyElement {
     }
     let gap = keeps_lights_gap(c);
     let base = base.when(gap && c.window.is_full_screen(), |this| {
-        this.children(sidebar_lights(c, lights_y(c)))
+        this.child(sidebar_lights(c, lights_y(c)))
     });
     if arc {
         let show_incognito = crate::content::toolbar::incognito_cue_placement(c)

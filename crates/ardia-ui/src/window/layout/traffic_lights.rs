@@ -25,8 +25,12 @@ pub(super) fn placement(
 }
 
 impl ChromeLayout {
+    pub(crate) fn toolbar_owns_lights(&self) -> bool {
+        toolbar_owns_lights(self.trailing, self.layout)
+    }
+
     pub fn lights_in_toolbar(&self) -> bool {
-        self.lights.is_some() && toolbar_owns_lights(self.trailing, self.layout)
+        self.lights.is_some() && self.toolbar_owns_lights()
     }
 
     pub fn toolbar_lights_inset(&self) -> f32 {

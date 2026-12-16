@@ -1807,6 +1807,7 @@
  "Shows a Search button over text you select.": "在选中的文字上方显示搜索按钮。",
  "Shows a card once 10 or more tabs go unused.": "达到 10 个闲置标签页时显示清理提示。",
  "Shows the address over the middle of the page, like Arc.": "和 Arc 一样，在网页中央显示地址栏。",
+ "Shows the buttons in the sidebar header when the sidebar is docked or slides out with Auto-hide tabs.": "侧边栏固定显示或在启用“自动隐藏标签页”后滑出时，窗口按钮会显示在侧边栏顶部。",
  "Shows web pages from these sites inside its panels.": "在其面板中显示这些网站的网页。",
  "Shrink while scrolling": "滚动时收缩",
  "Shrinks to a strip as you scroll down.": "向下滚动时收缩为细条。",

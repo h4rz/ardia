@@ -415,7 +415,7 @@ impl Row {
     }
 }
 
-use super::platform_rows::{ADDRESS_BAR_ACTION, AUTO_UPDATE_EXPLAINS, MAC_ONLY};
+use super::platform_rows::{ADDRESS_BAR_ACTION, AUTO_UPDATE_EXPLAINS, MIDDLE_CLICK_AUTOSCROLL};
 pub use super::platform_rows::{APP_ICON_PLACES, AUTO_UPDATE_TITLE};
 
 const fn row(
@@ -1091,7 +1091,7 @@ pub const ROWS: &[Row] = &[
     row("appearance.dragWindowFromAnySite", Appearance, "Page frame", "Drag the window from the top of any site", Toggle("dragWindowFromAnySite"))
         .explains("Drag a blank part of a site's own toolbar to move the window. Links, buttons and text work as usual.")
         .keys("drag window move window website header site toolbar top of page title bar reposition")
-        .when(MAC_ONLY, ""),
+        .when(if cfg!(target_os = "macos") { When::Always } else { When::Unavailable }, ""),
     row("appearance.tabCornerRadius", Appearance, "Page frame", "Tab corners", Control::Custom(C::TabCorners))
         .says("How round tab corners are. 10 pt is Dia's.")
         .keys("corner corners radius rounded round square tab shape tab corners rounded tabs pill"),
@@ -1100,8 +1100,9 @@ pub const ROWS: &[Row] = &[
         .keys("window controls title bar titlebar close button minimize maximize traffic lights gnome kde native decorations linux hidden none tiling i3 sway hyprland button layout desktop system frame client side server side")
         .when(When::WindowButtons, ""),
     row("appearance.fullScreenWindowButtons", Appearance, "Window buttons", "Window buttons in full screen", Popup("fullScreenWindowButtons", FULL_SCREEN_WINDOW_BUTTONS))
-        .keys("window controls traffic lights close minimize zoom fullscreen sidebar auto-hide tabs")
-        .when(MAC_ONLY, ""),
+        .says("Shows the buttons in the sidebar header when the sidebar is docked or slides out with Auto-hide tabs.")
+        .keys("window controls traffic lights close minimize zoom full screen fullscreen sidebar auto-hide tabs")
+        .when(if cfg!(target_os = "macos") { When::Always } else { When::Unavailable }, ""),
     row("automations.calendarAccess", Automations, "Calendar", "Calendar access", Note)
         .keys("connect calendar google calendar outlook icloud")
         .when(When::CalendarSource, ""),
@@ -1199,7 +1200,7 @@ pub const ROWS: &[Row] = &[
     row("shortcuts.middleClickAutoscroll", Shortcuts, "Clicks", "Middle-click autoscroll", Toggle("middleClickAutoscroll"))
         .explains("Press the middle button on a page, then move the pointer to scroll. Click to stop. Takes effect after you quit and reopen Ardia.")
         .keys("autoscroll auto scroll middle click middle button wheel click scroll pan panning windows linux firefox")
-        .when(MAC_ONLY, ""),
+        .when(MIDDLE_CLICK_AUTOSCROLL, ""),
     row("advanced.showFullUrl", Advanced, "Browsing", "Show full URL in the address bar", Toggle("showFullUrl"))
         .says("Instead of the site alone.")
         .keys("address url https"),

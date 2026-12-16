@@ -616,7 +616,7 @@ pub fn caption_button(
     close_with: CloseWith,
 ) -> AnyElement {
     if control.is_light() {
-        return traffic_light(control, center, p.dark, close_with);
+        return traffic_light(control, center, p.dark, close_with, false);
     }
     inked_caption_button(
         control,
@@ -676,45 +676,64 @@ pub fn light_art(control: Control, dark: bool) -> LightArt {
 const CLOSE_MARK: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.35\" stroke-linecap=\"round\"><path d=\"M2.5 2.5l5 5M7.5 2.5l-5 5\"/></svg>";
 const MINIMIZE_MARK: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.35\" stroke-linecap=\"round\"><path d=\"M2 5h6\"/></svg>";
 const ZOOM_MARK: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.35\" stroke-linecap=\"round\"><path d=\"M2 5h6M5 2v6\"/></svg>";
+const EXIT_FULL_SCREEN_MARK: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.35\" stroke-linecap=\"round\"><path d=\"M8 2L6 4H8M6 4V2M2 8L4 6H2M4 6V8\"/></svg>";
+const SIDEBAR_LIGHTS: &str = "sidebar-lights";
 
-pub(crate) fn sidebar_lights(c: &Chrome, y: f32) -> impl Iterator<Item = AnyElement> {
+pub(crate) fn sidebar_lights(c: &Chrome, y: f32) -> gpui::Div {
     let close = closes_the_browser_window(c);
-    let dark = c.p.dark;
-    let pitch = LIGHT_PITCH / crate::scale::current();
-    TRAFFIC_LIGHTS
-        .into_iter()
-        .enumerate()
-        .map(move |(i, control)| {
-            let x = ardia_theme::layout::lights::X + i as f32 * pitch;
-            traffic_light(control, [x, y], dark, std::rc::Rc::clone(&close))
-        })
+    let scale = crate::scale::current();
+    let radius = LIGHT / (2.0 * scale);
+    let pitch = LIGHT_PITCH / scale;
+    div()
+        .absolute()
+        .left(px(ardia_theme::layout::lights::X - radius))
+        .top(px(y - radius))
+        .w(px(2.0 * (pitch + radius)))
+        .h(px(2.0 * radius))
+        .group(SIDEBAR_LIGHTS)
+        .occlude()
+        .children(TRAFFIC_LIGHTS.into_iter().enumerate().map(|(i, control)| {
+            let center = [radius + i as f32 * pitch, radius];
+            traffic_light(
+                control,
+                center,
+                c.p.dark,
+                std::rc::Rc::clone(&close),
+                c.window.is_full_screen(),
+            )
+        }))
 }
 
-pub fn traffic_light(
+fn traffic_light(
     control: Control,
     center: [f32; 2],
     dark: bool,
     close_with: CloseWith,
+    full_screen_sidebar: bool,
 ) -> AnyElement {
     let selector = control.selector();
     let art = light_art(control, dark);
     let pressed_with = std::rc::Rc::clone(&close_with);
-    let mark = match control {
-        Control::CloseLight => CLOSE_MARK,
-        Control::MinimizeLight => MINIMIZE_MARK,
-        _ => ZOOM_MARK,
+    let (label, mark) = match control {
+        Control::CloseLight => (control.label(), CLOSE_MARK),
+        Control::MinimizeLight => (control.label(), MINIMIZE_MARK),
+        Control::ZoomLight if full_screen_sidebar => ("Exit Full Screen", EXIT_FULL_SCREEN_MARK),
+        _ => (control.label(), ZOOM_MARK),
     };
-    let mac = platform() == Platform::Mac;
-    let scale = if mac { crate::scale::current() } else { 1.0 };
-    let diameter = LIGHT / scale;
-    let label = if mac && control == Control::ZoomLight {
-        "Exit Full Screen"
+    let scale = if full_screen_sidebar {
+        crate::scale::current()
     } else {
-        control.label()
+        1.0
+    };
+    let diameter = LIGHT / scale;
+    let group = if full_screen_sidebar {
+        SIDEBAR_LIGHTS
+    } else {
+        selector
     };
     let light = placed_sized(selector, center, diameter, diameter)
         .id(selector)
-        .group(selector)
+        .when(!full_screen_sidebar, |this| this.group(selector).occlude())
         .a11y_button(label)
         .on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
             press_caption(control, &pressed_with, window, cx)
@@ -730,8 +749,7 @@ pub fn traffic_light(
         ))
         .flex()
         .items_center()
-        .justify_center()
-        .occlude();
+        .justify_center();
     takes_clicks(light, control, close_with)
         .child(
             gpui::svg()
@@ -741,7 +759,7 @@ pub fn traffic_light(
                 .size(px(LIGHT_MARK / scale))
                 .text_color(gpui::hsla(0.0, 0.0, 0.0, 0.65))
                 .opacity(0.0)
-                .group_hover(selector, |style| style.opacity(1.0)),
+                .group_hover(group, |style| style.opacity(1.0)),
         )
         .into_any_element()
 }
@@ -832,7 +850,7 @@ pub fn caption_buttons(
             ];
             let close = std::rc::Rc::clone(&close);
             if control.is_light() {
-                traffic_light(control, center, p.dark, close)
+                traffic_light(control, center, p.dark, close, false)
             } else {
                 inked_caption_button(control, center, CaptionInk::of_palette(p), m, close)
             }
