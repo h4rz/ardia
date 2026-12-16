@@ -236,7 +236,7 @@ pub fn start(data_dir: &Path, scratch: bool, has_saved_session: bool) {
     ardia_telemetry::crash::install_panic_hook();
     if let Some(client) = ardia_telemetry::client() {
         let existing = existing_install_for_daily(data_dir, has_saved_session);
-        ardia_telemetry::daily::start_daily(client, existing, None);
+        ardia_telemetry::daily::start_daily(client, existing, daily_channel);
     }
     if let Some(client) = ardia_telemetry::client() {
         client.every(
@@ -245,6 +245,10 @@ pub fn start(data_dir: &Path, scratch: bool, has_saved_session: bool) {
             crate::telemetry_snapshot::hourly,
         );
     }
+}
+
+fn daily_channel() -> Option<&'static str> {
+    Some(crate::updater::channel_for_reports())
 }
 
 fn webkit_counts(consent: Option<&ardia_telemetry::Consent>) -> Map<String, Value> {

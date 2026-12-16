@@ -27,6 +27,41 @@ pub const BUSY_RETRY_AFTER: Duration = Duration::from_secs(60);
 pub const NOT_SET_UP_TITLE: &str = "Updates aren't set up for this build";
 
 static RETRIES_STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static REPORTED_CHANNEL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn set_current_channel(channel: UpdateChannel) {
+    CHANNEL.with(|current| current.set(channel));
+    REPORTED_CHANNEL.store(channel_code(channel), std::sync::atomic::Ordering::Release);
+}
+
+fn channel_code(channel: UpdateChannel) -> u8 {
+    match channel {
+        UpdateChannel::Stable => 1,
+        UpdateChannel::Nightly => 2,
+    }
+}
+
+fn channel_of_code(code: u8) -> Option<UpdateChannel> {
+    match code {
+        1 => Some(UpdateChannel::Stable),
+        2 => Some(UpdateChannel::Nightly),
+        _ => None,
+    }
+}
+
+pub fn channel_for_reports() -> &'static str {
+    channel_name(
+        channel_of_code(REPORTED_CHANNEL.load(std::sync::atomic::Ordering::Acquire))
+            .unwrap_or_else(saved_channel),
+    )
+}
+
+fn saved_channel() -> UpdateChannel {
+    chosen_channel(
+        platform::default_string(CHANNEL_DEFAULTS_KEY).as_deref(),
+        platform::build_channel,
+    )
+}
 
 pub fn stop_retries() {
     RETRIES_STOPPED.store(true, std::sync::atomic::Ordering::Release);
@@ -1166,10 +1201,10 @@ pub fn with<T>(isolated: bool, background: bool, run: impl FnOnce(&mut Updater) 
             Updater::new(isolated, background)
         });
         updater.settle_noted();
-        CHANNEL.with(|current| current.set(updater.channel()));
+        set_current_channel(updater.channel());
         let result = run(updater);
         updater.settle_noted();
-        CHANNEL.with(|current| current.set(updater.channel()));
+        set_current_channel(updater.channel());
         result
     })
 }
@@ -1567,10 +1602,7 @@ impl Updater {
     }
 
     pub fn channel(&self) -> UpdateChannel {
-        chosen_channel(
-            platform::default_string(CHANNEL_DEFAULTS_KEY).as_deref(),
-            Self::build_channel,
-        )
+        saved_channel()
     }
 
     fn remember_channel(&self) {
@@ -1642,7 +1674,7 @@ impl Updater {
             return;
         }
         set_install_when_ready(false);
-        CHANNEL.with(|current| current.set(channel));
+        set_current_channel(channel);
         platform::channel_switched(channel);
         if let Some(sparkle) = &self.sparkle {
             sparkle.dismiss_ready_for_channel_switch(channel);
@@ -2270,6 +2302,15 @@ mod tests {
         ] {
             assert_eq!(channel_of_version(version), channel, "{version}");
         }
+    }
+
+    #[test]
+    fn the_channel_shared_with_reports_round_trips_and_starts_unknown() {
+        for channel in [STABLE, NIGHTLY] {
+            assert_eq!(channel_of_code(channel_code(channel)), Some(channel));
+        }
+        assert_eq!(channel_of_code(0), None);
+        assert!(["stable", "nightly"].contains(&channel_for_reports()));
     }
 
     #[test]

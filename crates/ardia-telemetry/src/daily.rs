@@ -226,18 +226,16 @@ pub fn send_daily_ping(
     }
 }
 
-pub fn start_daily(
-    client: std::sync::Arc<Client>,
-    existing_install: bool,
-    channel: Option<String>,
-) {
+pub type ChannelSource = fn() -> Option<&'static str>;
+
+pub fn start_daily(client: std::sync::Arc<Client>, existing_install: bool, channel: ChannelSource) {
     let scope = crate::scope::Carried::here();
     let _ = std::thread::Builder::new()
         .name("ardia-telemetry-daily".into())
         .spawn(move || scope.run(|| daily_loop(client, existing_install, channel)));
 }
 
-fn daily_loop(client: std::sync::Arc<Client>, existing_install: bool, channel: Option<String>) {
+fn daily_loop(client: std::sync::Arc<Client>, existing_install: bool, channel: ChannelSource) {
     let mut failures = 0u32;
     std::thread::sleep(FIRST_PING_DELAY);
     loop {
@@ -245,7 +243,7 @@ fn daily_loop(client: std::sync::Arc<Client>, existing_install: bool, channel: O
         {
             return;
         }
-        let result = send_daily_ping(&client, existing_install, channel.as_deref(), now_ms());
+        let result = send_daily_ping(&client, existing_install, channel(), now_ms());
         let delay = if result == DailyResult::Failed {
             failures += 1;
             retry_delay_ms(failures)

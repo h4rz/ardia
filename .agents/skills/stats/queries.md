@@ -134,6 +134,8 @@ FROM telemetry.events WHERE DAILY GROUP BY month ORDER BY month;
 -- the coverage; while it rises, a week-over-week or month-over-month change is the rollout, not growth.
 
 -- DAU split by version, channel, macOS or chip (yesterday, a full day)
+-- GPUI builds before the channel fix (0.2.50, 0.2.51 and their nightlies) send an empty channel; count those
+-- by version (a `-nightly.N` suffix) and a copy on nightly as channel = 'nightly' OR a -nightly version.
 SELECT properties['$app_version'] AS version, properties['channel'] AS channel, properties['os_major'] AS macos,
        properties['arch'] AS arch, count()
 FROM telemetry.events WHERE DAILY AND toDate(timestamp) = yesterday() GROUP BY version, channel, macos, arch ORDER BY 5 DESC;
