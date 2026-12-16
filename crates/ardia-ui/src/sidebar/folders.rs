@@ -19,6 +19,7 @@ use crate::primitives::icons::{Icon, icon};
 use crate::scale::{points, px};
 use crate::sidebar::drag_motion::{ROOM_OMEGA, Slide};
 use crate::sidebar::motion_clock;
+use crate::sidebar::pinned_grid::GridShape;
 use crate::sidebar::tab_row::row_id;
 use crate::sidebar::{member_icon, row_look};
 use crate::window::chrome::Chrome;
@@ -155,7 +156,13 @@ pub fn shown_folder_tab(c: &Chrome, members: &[Arc<Tab>]) -> Option<Arc<Tab>> {
 }
 
 pub fn folder_mosaic(c: &Chrome, members: &[Arc<Tab>], width: f32) -> AnyElement {
-    mosaic(members, width, |tab| {
+    let (width, height, cell) = if GridShape::of(&c.state.settings) == GridShape::Rows {
+        let side = row_look::icon_size(c);
+        (side, side, side / 2.0)
+    } else {
+        (width, sidebar::pinned_tile_height(), MOSAIC_CELL)
+    };
+    sized_mosaic(members, width, height, cell, |tab| {
         div()
             .debug_selector({
                 let id = tab.id.clone();
@@ -165,7 +172,7 @@ pub fn folder_mosaic(c: &Chrome, members: &[Arc<Tab>], width: f32) -> AnyElement
                 c,
                 tab,
                 row_look::row_marks(c.state, tab),
-                MOSAIC_CELL,
+                cell,
             ))
     })
 }
@@ -175,9 +182,20 @@ pub(crate) fn mosaic<T, G: IntoElement>(
     width: f32,
     glyph: impl Fn(&T) -> G,
 ) -> AnyElement {
+    let height = sidebar::pinned_tile_height();
+    sized_mosaic(members, width, height, MOSAIC_CELL, glyph)
+}
+
+fn sized_mosaic<T, G: IntoElement>(
+    members: &[T],
+    width: f32,
+    height: f32,
+    cell: f32,
+    glyph: impl Fn(&T) -> G,
+) -> AnyElement {
     div()
         .w(px(width))
-        .h(px(sidebar::pinned_tile_height()))
+        .h(px(height))
         .flex()
         .flex_col()
         .justify_around()
@@ -189,7 +207,7 @@ pub(crate) fn mosaic<T, G: IntoElement>(
                 .children(row.iter().map(|member| {
                     div()
                         .flex_none()
-                        .size(px(MOSAIC_CELL))
+                        .size(px(cell))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -516,8 +534,8 @@ fn panel_body(
     )
 }
 
-pub fn panel_top(index: usize, count: usize, inner: f32, balanced: bool, grid_top: f32) -> f32 {
-    let (columns, _) = crate::sidebar::pinned_grid::pin_grid(count, inner, balanced);
+pub fn panel_top(index: usize, count: usize, inner: f32, shape: GridShape, grid_top: f32) -> f32 {
+    let (columns, _) = crate::sidebar::pinned_grid::pin_grid(count, inner, shape);
     let row = index / columns.max(1);
     grid_top
         + (row + 1) as f32 * sidebar::pinned_tile_height()
@@ -564,7 +582,7 @@ pub fn folder_panel(c: &Chrome, tiles: &[Arc<Tab>], grid_top: f32) -> FolderPane
                         index,
                         count,
                         inner,
-                        c.state.settings.balanced_top_apps,
+                        GridShape::of(&c.state.settings),
                         grid_top,
                     ),
                     panel_body(c, folder, members, inner),
@@ -705,7 +723,7 @@ mod tests {
 
     #[test]
     fn a_tall_panel_ends_above_the_sidebar_bottom_with_its_top_gap() {
-        let top = panel_top(0, 5, 172.0, false, 100.0);
+        let top = panel_top(0, 5, 172.0, GridShape::Spread, 100.0);
         assert_eq!(panel_fit(800.0, top), (top, 800.0 - top - PANEL_GAP));
         let (kept, cap) = panel_fit(500.0, top);
         assert_eq!((kept, cap + top + PANEL_GAP), (top, 500.0));
@@ -746,8 +764,8 @@ mod tests {
 
     #[test]
     fn the_panel_opens_under_its_tile_row() {
-        let first_row = panel_top(0, 5, 172.0, false, 100.0);
-        let second_row = panel_top(4, 5, 172.0, false, 100.0);
+        let first_row = panel_top(0, 5, 172.0, GridShape::Spread, 100.0);
+        let second_row = panel_top(4, 5, 172.0, GridShape::Spread, 100.0);
         assert_eq!(first_row, 100.0 + sidebar::pinned_tile_height() + PANEL_GAP);
         assert!(second_row > first_row);
     }
@@ -755,10 +773,10 @@ mod tests {
     #[test]
     fn a_balanced_grid_opens_the_panel_under_the_row_its_folder_sits_in() {
         let pitch = sidebar::pinned_tile_height() + sidebar::PINNED_TILE_GAP;
-        let spread = panel_top(3, 5, 400.0, false, 100.0);
-        let balanced = panel_top(3, 5, 400.0, true, 100.0);
+        let spread = panel_top(3, 5, 400.0, GridShape::Spread, 100.0);
+        let balanced = panel_top(3, 5, 400.0, GridShape::Balanced, 100.0);
         assert_eq!(spread, 100.0 + sidebar::pinned_tile_height() + PANEL_GAP);
         assert_eq!(balanced, spread + pitch);
-        assert_eq!(panel_top(2, 5, 400.0, true, 100.0), spread);
+        assert_eq!(panel_top(2, 5, 400.0, GridShape::Balanced, 100.0), spread);
     }
 }

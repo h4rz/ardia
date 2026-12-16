@@ -29,7 +29,7 @@ use crate::sidebar::drag_motion::{
     self, Lane, Metrics, Preview, Room, RoomKey, RowFrame, aim_preview, aim_rows, aim_section,
     gap_beside, pins_a_row, room_targets, split_hit,
 };
-use crate::sidebar::pinned_grid::{DeviceScale, GridFit, fitted_grid};
+use crate::sidebar::pinned_grid::{DeviceScale, GridFit, GridShape, fitted_grid};
 use crate::sidebar::row_look::{self, SidebarTokens};
 use crate::window::chrome::{Chrome, TabDrag};
 
@@ -660,12 +660,16 @@ pub fn tile_part(
     } else {
         FOLDER_REACH
     };
-    let centre = folders
-        && (x - mid).abs() < width * reach
-        && (y - (top + height / 2.0)).abs() <= (height + tile_gap) / 2.0;
+    let dy = y - (top + height / 2.0);
+    let (offset, span) = if fit.rows {
+        (dy, height)
+    } else {
+        (x - mid, width)
+    };
+    let centre = folders && offset.abs() < span * reach && dy.abs() <= (height + tile_gap) / 2.0;
     let part = if centre {
         TilePart::Centre
-    } else if x < mid {
+    } else if offset < 0.0 {
         TilePart::Before
     } else {
         TilePart::After
@@ -3692,7 +3696,7 @@ pub struct GridTarget {
     pub cells: usize,
     pub home: Option<usize>,
     pub inner: f32,
-    pub balanced: bool,
+    pub shape: GridShape,
     pub scale: DeviceScale,
     pub heads: Rc<Vec<(TabId, bool)>>,
     pub folders: bool,
@@ -3792,12 +3796,12 @@ impl GridTarget {
         cx: &mut App,
     ) {
         let total = self.cells + 1;
-        let fit = fitted_grid(total, self.inner, self.balanced, self.scale);
+        let fit = fitted_grid(total, self.inner, self.shape, self.scale);
         let width = fit.width;
         let growth = if self.cells == 0 || self.home.is_some() {
             0.0
         } else {
-            let resting = fitted_grid(self.cells, self.inner, self.balanced, self.scale);
+            let resting = fitted_grid(self.cells, self.inner, self.shape, self.scale);
             f32::from(px(fit.span(total) - resting.span(self.cells))).max(0.0)
         };
         let (reshaped, still) = with_drag(&self.window, |s| {
@@ -3818,7 +3822,7 @@ impl GridTarget {
 
     fn aim_slot(&self, pointer: Point<Pixels>, dragged: TabId, win: &mut Window, cx: &mut App) {
         let total = self.cells + 1;
-        let fit = fitted_grid(total, self.inner, self.balanced, self.scale);
+        let fit = fitted_grid(total, self.inner, self.shape, self.scale);
         let Some((bounds, was_over, over)) = with_drag(&self.window, |s| {
             let aimable = s.grip.lift.is_lifted() && s.kind != DragKind::Group && !drags_split(s);
             s.tiles_now().filter(|_| aimable).map(|bounds| {
@@ -5437,6 +5441,7 @@ pub(super) mod tests {
         let grid = Bounds::new(pt(0.0, 0.0), size(px(178.0), px(100.0)));
         let width = 55.0;
         let fit = GridFit {
+            rows: false,
             columns: 3,
             width,
             gap: sidebar::PINNED_TILE_GAP,
@@ -5460,6 +5465,7 @@ pub(super) mod tests {
         }
         let slot_grid = row_at(0., 88.);
         let slot_fit = GridFit {
+            rows: false,
             columns: 3,
             width: 62.,
             gap: sidebar::PINNED_TILE_GAP,
@@ -6012,7 +6018,7 @@ pub(super) mod tests {
             interface: 1.0,
             backing: 2.0,
         };
-        let fit = fitted_grid(tiles.len() + 1, inner, false, scale);
+        let fit = fitted_grid(tiles.len() + 1, inner, GridShape::Spread, scale);
         let rows = (tiles.len() + 1).div_ceil(fit.columns.max(1));
         let height = rows as f32 * (fit.height + fit.gap) - fit.gap;
         let grid = GridTarget {
@@ -6022,7 +6028,7 @@ pub(super) mod tests {
             cells: tiles.len(),
             home: None,
             inner,
-            balanced: false,
+            shape: GridShape::Spread,
             scale,
             heads: Rc::new(tiles.iter().map(|t| (t.clone(), false)).collect()),
             folders: false,

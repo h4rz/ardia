@@ -17,7 +17,7 @@ use gpui::{
     AnyElement, FontWeight, Hsla, IntoElement, MouseButton, ParentElement, Styled, div, prelude::*,
 };
 
-use ardia_state::settings::{MinimalismPinnedIcons, SelectedTopApp};
+use ardia_state::settings::{MinimalismPinnedIcons, SelectedTopApp, Settings, TopAppsLayout};
 use ardia_state::unread::tab_unread;
 
 use crate::look::Look;
@@ -138,11 +138,31 @@ pub const BALANCED_MAX_COLUMNS: usize = 4;
 pub const QUIET_LETTER_SCALE: f32 = 12.0 / 34.0;
 pub const ASLEEP_LETTER: f32 = 0.45;
 
-pub fn pin_grid(count: usize, inner_width: f32, balanced: bool) -> (usize, f32) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridShape {
+    Spread,
+    Balanced,
+    Rows,
+}
+
+impl GridShape {
+    pub fn of(settings: &Settings) -> Self {
+        match settings.top_apps_layout {
+            TopAppsLayout::Rows => Self::Rows,
+            TopAppsLayout::Tiles if settings.balanced_top_apps => Self::Balanced,
+            TopAppsLayout::Tiles => Self::Spread,
+        }
+    }
+}
+
+pub fn pin_grid(count: usize, inner_width: f32, shape: GridShape) -> (usize, f32) {
+    if shape == GridShape::Rows {
+        return (1, inner_width.max(0.0));
+    }
     let gap = sidebar::PINNED_TILE_GAP;
     let fit = (((inner_width + gap) / (MIN_TILE + gap)).floor() as usize).max(1);
     let count = count.max(1);
-    let columns = if balanced {
+    let columns = if shape == GridShape::Balanced {
         let rows = count.div_ceil(BALANCED_MAX_COLUMNS.min(fit));
         count.div_ceil(rows)
     } else {
@@ -188,6 +208,7 @@ impl DeviceScale {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GridFit {
+    pub rows: bool,
     pub columns: usize,
     pub width: f32,
     pub gap: f32,
@@ -201,12 +222,19 @@ impl GridFit {
     }
 }
 
-pub fn fitted_grid(count: usize, inner_width: f32, balanced: bool, scale: DeviceScale) -> GridFit {
-    let (columns, width) = pin_grid(count, inner_width, balanced);
+pub fn fitted_grid(
+    count: usize,
+    inner_width: f32,
+    shape: GridShape,
+    scale: DeviceScale,
+) -> GridFit {
+    let (columns, width) = pin_grid(count, inner_width, shape);
+    let rows = shape == GridShape::Rows;
     let gap = sidebar::PINNED_TILE_GAP;
     let height = sidebar::pinned_tile_height();
     if !scale.usable() {
         return GridFit {
+            rows,
             columns,
             width,
             gap,
@@ -217,6 +245,7 @@ pub fn fitted_grid(count: usize, inner_width: f32, balanced: bool, scale: Device
     let room = scale.drawn_pixels(inner_width) - gap_pixels * (columns - 1) as f32;
     let fitting = (room / columns as f32).floor().max(0.0);
     GridFit {
+        rows,
         columns,
         width: scale.points_of(scale.drawn_pixels(width).min(fitting)),
         gap: scale.points_of(gap_pixels),
@@ -736,6 +765,19 @@ pub(crate) fn tile_face(
         )
 }
 
+fn app_row(
+    c: &Chrome,
+    id: gpui::ElementId,
+    width: f32,
+    active: bool,
+    selected: bool,
+) -> gpui::Stateful<gpui::Div> {
+    super::tab_row::row_shell(id, c, active, selected, 0.)
+        .w(px(width))
+        .h(px(sidebar::pinned_tile_height()))
+        .pr(px(sidebar::ROW_TRAILING + row_look::TILE_STATUS_BOX.0))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn tile(
     c: &Chrome,
@@ -747,6 +789,7 @@ fn tile(
     folder_press: Option<folders::FolderPress>,
     seat: Option<SplitSeat>,
 ) -> AnyElement {
+    let rows = GridShape::of(&c.state.settings) == GridShape::Rows;
     let style = TileStyle::of(c);
     let tokens = style.tokens;
     let quiet = style.quiet;
@@ -757,9 +800,11 @@ fn tile(
     let selected = pinned_split::draws_selected(c.is_selected(&tab.id), active, joined);
     let bare = row_look::closed_top_app(c.state, tab);
     let theme = icon_theme(c, tab);
-    let selection = (active && !quiet && !joined).then(|| selected_face(theme, c.look, style.mode));
+    let selection =
+        (!rows && active && !quiet && !joined).then(|| selected_face(theme, c.look, style.mode));
     let favicon = c.tile_favicon(tab);
-    if !active
+    if !rows
+        && !active
         && !quiet
         && style.mode == SelectedTopApp::Ring
         && matches!(theme, IconTheme::Blur { .. })
@@ -776,8 +821,20 @@ fn tile(
         width,
     );
     let marks = row_look::row_marks(c.state, tab);
-    let glyph = if quiet && c.state.settings.minimalism_pinned_icons != MinimalismPinnedIcons::Logos
-    {
+    let side = if rows {
+        row_look::icon_size(c)
+    } else {
+        c.look.icon_points(16.)
+    };
+    let glyph = if rows {
+        match folder {
+            Some((_, members)) => folders::folder_mosaic(c, members, width),
+            None => {
+                let lift = row_look::favicon_lift(c.look, &favicon);
+                super::tab_row::icon_face(c, tab, active, &favicon, marks, lift)
+            }
+        }
+    } else if quiet && c.state.settings.minimalism_pinned_icons != MinimalismPinnedIcons::Logos {
         letter_face(
             c.look,
             tokens,
@@ -787,7 +844,6 @@ fn tile(
             tab.page.is_asleep(),
         )
     } else {
-        let side = c.look.icon_points(16.);
         tile_glyph(
             c.look,
             width,
@@ -823,12 +879,11 @@ fn tile(
     let defer_pick = (c.layout.peek.is_some()
         || crate::sidebar::tab_row::shows_another_split(c, &tab.id))
         && single_tile;
-    let row = tile_face(
-        row_id("tile", tab.id.as_str()),
-        width,
-        c.look,
-        style,
-        TileState {
+    let element_id = row_id("tile", tab.id.as_str());
+    let row = if rows {
+        app_row(c, element_id, width, active, selected)
+    } else {
+        let state = TileState {
             seat,
             active,
             selected,
@@ -838,8 +893,9 @@ fn tile(
             theme,
             glass_group,
             backdrop,
-        },
-    )
+        };
+        tile_face(element_id, width, c.look, style, state)
+    }
     .a11y_button(crate::sidebar::tab_row::shown_title(c, tab))
     .aria_selected(active)
     .debug_selector({
@@ -983,7 +1039,7 @@ fn tile(
         .child(crate::media::tab_badges::with_capture_frame(
             c,
             tab,
-            c.look.icon_points(16.),
+            side,
             div()
                 .relative()
                 .child(glyph)
@@ -995,6 +1051,12 @@ fn tile(
                 .into_any_element(),
             capture,
         ))
+        .when(rows, |this| {
+            this.child(match folder {
+                Some((folder, _)) => folder_title(c, folder, active),
+                None => super::tab_row::title_element(c, tab, active),
+            })
+        })
         .children(crate::live::views::tile_badge(c, tab))
         .children(status(c, tab, capture, folder.is_some()))
         .when(c.host.agent_holds(&tab.id), |this| {
@@ -1182,6 +1244,12 @@ pub(crate) fn folder_face(
         })
 }
 
+fn folder_title(c: &Chrome, folder: &TileFolder, active: bool) -> AnyElement {
+    let label = folders::folder_label(folder).into();
+    let ink = row_look::title_color(c, active);
+    super::tab_row::row_title_label(label, ink, c.look, row_look::quiet(c))
+}
+
 fn folder_tile(
     c: &Chrome,
     glass_group: u64,
@@ -1205,15 +1273,14 @@ fn folder_tile(
     let hovered = row_look::is_hovered(&key, &hover_key);
     let hover_redraw = crate::window::panes::redraw_part();
     let hover_window = key.clone();
-    folder_face(
-        row_id("folder-tile", &folder.id),
-        width,
-        c.look,
-        TileStyle::of(c),
-        glass_group,
-        open,
-        Some(hovered),
-    )
+    let id = row_id("folder-tile", &folder.id);
+    let rows = GridShape::of(&c.state.settings) == GridShape::Rows;
+    if rows {
+        app_row(c, id, width, open, false)
+    } else {
+        let style = TileStyle::of(c);
+        folder_face(id, width, c.look, style, glass_group, open, Some(hovered))
+    }
     .a11y_button(folders::folder_label(folder))
     .aria_expanded(open)
     .debug_selector(|| "folder-tile".into())
@@ -1272,6 +1339,7 @@ fn folder_tile(
         },
     )
     .child(folders::folder_mosaic(c, members, width))
+    .when(rows, |this| this.child(folder_title(c, folder, open)))
     .into_any_element()
 }
 
@@ -1423,7 +1491,7 @@ pub fn pinned_grid(
     place: GridPlace,
 ) -> AnyElement {
     let glass_group = pinned_grid_glass_group(profile.as_str());
-    let balanced = c.state.settings.balanced_top_apps;
+    let shape = GridShape::of(&c.state.settings);
     let (tile, dragged_folder, aimed) = drag::with_drag(c.window.id.as_str(), |s| {
         let lifted = s.grip.lift.is_lifted();
         (
@@ -1463,7 +1531,7 @@ pub fn pinned_grid(
         .map(|i| i.min(cells.len()));
     let total = cells.len() + usize::from(gap_at.is_some());
     let scale = DeviceScale::of(c);
-    let fit = fitted_grid(total, inner_width, balanced, scale);
+    let fit = fitted_grid(total, inner_width, shape, scale);
     let (columns, width, gap) = (fit.columns, fit.width, fit.gap);
     let drops = DropContext::new(c);
     let heads: Vec<(TabId, bool)> = cells
@@ -1491,7 +1559,7 @@ pub fn pinned_grid(
         cells: cells.len(),
         home,
         inner: inner_width,
-        balanced,
+        shape,
         scale,
         heads: std::rc::Rc::new(heads),
         folders: c.state.settings.top_app_folders,
@@ -1558,12 +1626,16 @@ pub fn pinned_grid(
                     || crate::sidebar::tab_badge_motion::tab_in_motion(window, &tab.id),
             ),
             TileCell::Folder { folder, members } => {
+                use std::hash::{DefaultHasher, Hash, Hasher};
+                let mut name = DefaultHasher::new();
+                folder.name.hash(&mut name);
                 let open_bit = u64::from(folders::folder_open(&c.window.id, &folder.id));
                 let status_bits = members.iter().enumerate().fold(0u64, |acc, (i, t)| {
                     acc ^ tab_status(t).rotate_left((i * 5) as u32)
                 });
                 (
                     crate::window::parts::tab_deps(members.iter())
+                        ^ name.finish()
                         ^ open_bit.rotate_left(41)
                         ^ status_bits.rotate_left(45),
                     crate::sidebar::tab_row::list_in_motion(c)
@@ -1575,6 +1647,7 @@ pub fn pinned_grid(
             }
         };
         let tile_deps = tabs_hash
+            ^ u64::from(fit.rows).rotate_left(5)
             ^ u64::from(width.to_bits()).rotate_left(7)
             ^ glass_group.rotate_left(13)
             ^ scale.bits().rotate_left(23)
@@ -1751,11 +1824,12 @@ mod tests {
 
     #[test]
     fn balanced_grids_spread_tiles_over_even_rows() {
-        assert_eq!(pin_grid(5, 178., false).0, 3);
-        assert_eq!(pin_grid(5, 400., false).0, 5);
-        assert_eq!(pin_grid(5, 400., true).0, 3);
-        assert_eq!(pin_grid(8, 400., true).0, 4);
-        assert_eq!(pin_grid(3, 178., false).1, 55.0);
+        assert_eq!(pin_grid(5, 178., GridShape::Spread).0, 3);
+        assert_eq!(pin_grid(5, 400., GridShape::Spread).0, 5);
+        assert_eq!(pin_grid(5, 400., GridShape::Balanced).0, 3);
+        assert_eq!(pin_grid(8, 400., GridShape::Balanced).0, 4);
+        assert_eq!(pin_grid(3, 178., GridShape::Spread).1, 55.0);
+        assert_eq!(pin_grid(5, 178.25, GridShape::Rows), (1, 178.25));
     }
 
     fn gpui_pixels(points: f32, scale: DeviceScale) -> f32 {
@@ -1775,15 +1849,15 @@ mod tests {
                 for quarter in 400..=1600 {
                     let inner = quarter as f32 / 4.0;
                     for count in 1..=8 {
-                        for balanced in [false, true] {
-                            let (_, width) = pin_grid(count, inner, balanced);
-                            let fit = fitted_grid(count, inner, balanced, scale);
+                        for shape in [GridShape::Spread, GridShape::Balanced] {
+                            let (_, width) = pin_grid(count, inner, shape);
+                            let fit = fitted_grid(count, inner, shape, scale);
                             let row = fit.columns as f32 * gpui_pixels(fit.width, scale)
                                 + (fit.columns - 1) as f32
                                     * gpui_pixels(sidebar::PINNED_TILE_GAP, scale);
                             let shrunk = gpui_pixels(width, scale) - gpui_pixels(fit.width, scale);
                             if row > gpui_pixels(inner, scale) || shrunk > 2.0 {
-                                overflows.push((backing, percent, inner, count, balanced));
+                                overflows.push((backing, percent, inner, count, shape));
                             }
                         }
                     }
@@ -1804,7 +1878,7 @@ mod tests {
             interface: 0.85,
             backing: 3.0,
         };
-        let fit = fitted_grid(2, 150.0, false, scale);
+        let fit = fitted_grid(2, 150.0, GridShape::Spread, scale);
         let row =
             2.0 * gpui_pixels(fit.width, scale) + gpui_pixels(sidebar::PINNED_TILE_GAP, scale);
         assert!(
@@ -1819,7 +1893,7 @@ mod tests {
         let fit = fitted_grid(
             3,
             178.0,
-            false,
+            GridShape::Spread,
             DeviceScale {
                 interface: 1.0,
                 backing: 2.0,
@@ -1829,7 +1903,7 @@ mod tests {
         let unknown = fitted_grid(
             3,
             178.0,
-            false,
+            GridShape::Spread,
             DeviceScale {
                 interface: 1.0,
                 backing: 0.0,
