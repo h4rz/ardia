@@ -316,6 +316,7 @@ NSImage* Symbol(NSArray<NSString*>* names,
     [self place];
   }
   [self showGlyphs];
+  [self hoverButtonUnderPointer];
   [self showProgress];
   [self showShown:state.shown animated:state.animate];
   [self scheduleTick];

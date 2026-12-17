@@ -11,7 +11,12 @@
 @interface PipTestWindow : NSWindow
 @end
 
+NSPoint pointer = NSZeroPoint;
+
 @implementation PipTestWindow
+- (NSPoint)mouseLocationOutsideOfEventStream {
+  return pointer;
+}
 @end
 
 @interface ClaimsClicks : NSView
@@ -63,6 +68,7 @@ NSView* Overlay(NSWindow* window) {
 }
 
 void Hover(NSWindow* window, NSPoint point) {
+  pointer = point;
   [Overlay(window) mouseMoved:[NSEvent mouseEventWithType:NSEventTypeMouseMoved
                                                  location:point
                                             modifierFlags:0
@@ -134,6 +140,7 @@ int main() {
     }
     const NSPoint play = NSMakePoint(218, 122);
     const NSPoint close = NSMakePoint(24, 221);
+    const NSPoint replay = NSMakePoint(142, 122);
     const NSPoint video = NSMakePoint(110, 60);
     Hover(pip, play);
     Expect(Marked(pip, @"hovered") == 1, "only the button under the pointer lights up");
@@ -152,6 +159,23 @@ int main() {
     Send(pip, NSEventTypeLeftMouseDown, video);
     Expect(!answers_presses || AnsweringPresses(views) == 0, "a press on the video leaves every button's glass still");
     Send(pip, NSEventTypeLeftMouseUp, video);
+    Hover(pip, play);
+    state.width = 874;
+    state.height = 490;
+    glass->Update(state);
+    Expect(Marked(pip, @"hovered") == 0, "a button that moves away from a still pointer loses its light");
+    state.width = 437;
+    state.height = 245;
+    glass->Update(state);
+    Expect(Marked(pip, @"hovered") == 1, "a button that moves under a still pointer lights up");
+    Hover(pip, replay);
+    Expect(Marked(pip, @"hovered") == 1, "the skip button under the pointer lights up");
+    state.replay = false;
+    glass->Update(state);
+    Expect(Marked(pip, @"hovered") == 0, "a button that hides under a still pointer loses its light");
+    state.replay = true;
+    glass->Update(state);
+    Expect(Marked(pip, @"hovered") == 1, "a button that appears under a still pointer lights up");
     Hover(pip, play);
     state.shown = false;
     glass->Update(state);
