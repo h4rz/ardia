@@ -9,7 +9,7 @@ pub const HIDDEN_FRAME_PACE: Duration = Duration::from_millis(16);
 
 #[cfg(target_os = "macos")]
 pub fn request_frame(window: &mut Window) {
-    window.draw_this_turn();
+    window.redraw_this_turn();
 }
 
 #[cfg(not(target_os = "macos"))]
