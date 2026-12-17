@@ -118,7 +118,12 @@ mod mac {
     use super::{argv_of, is_gpu_command, is_renderer_command};
     use crate::busy_tabs::CpuReading;
 
-    type Walk = VecDeque<(i32, Option<(u64, u64)>, u8)>;
+    #[derive(Clone, Copy)]
+    struct Branch {
+        parent: i32,
+        started: Option<(u64, u64)>,
+        depth: u8,
+    }
 
     const PROC_PPID_ONLY: u32 = 6;
     const MAX_CHILDREN: usize = 1024;
@@ -399,7 +404,11 @@ mod mac {
             }
             if counted {
                 total = total.saturating_add(usage.ri_phys_footprint);
-                queue.push_back((pid, Some(bsd.started), 1u8));
+                queue.push_back(Branch {
+                    parent: pid,
+                    started: Some(bsd.started),
+                    depth: 1,
+                });
             }
             let started = match cached {
                 Some(cached)
@@ -442,13 +451,22 @@ mod mac {
         let mut seen = HashSet::new();
         seen.insert(me);
         let mut queue = VecDeque::new();
-        queue.push_back((me, None::<(u64, u64)>, 0u8));
+        queue.push_back(Branch {
+            parent: me,
+            started: None,
+            depth: 0,
+        });
         add_descendants(&mut total, &mut seen, queue);
         Some(total)
     }
 
-    fn add_descendants(total: &mut u64, seen: &mut HashSet<i32>, mut queue: Walk) {
-        while let Some((parent, expected_started, depth)) = queue.pop_front() {
+    fn add_descendants(total: &mut u64, seen: &mut HashSet<i32>, mut queue: VecDeque<Branch>) {
+        while let Some(Branch {
+            parent,
+            started: expected_started,
+            depth,
+        }) = queue.pop_front()
+        {
             if depth >= 3 || seen.len() >= MAX_CHILDREN {
                 continue;
             }
@@ -474,7 +492,11 @@ mod mac {
                     continue;
                 }
                 *total = total.saturating_add(usage.ri_phys_footprint);
-                queue.push_back((pid, Some(before.started), depth + 1));
+                queue.push_back(Branch {
+                    parent: pid,
+                    started: Some(before.started),
+                    depth: depth + 1,
+                });
             }
         }
     }

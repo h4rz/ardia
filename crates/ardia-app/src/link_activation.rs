@@ -247,6 +247,10 @@ mod mac {
     use crate::counted::token;
     use crate::main_thread::mac::{app, app_active, on_main_thread};
 
+    mod window_list;
+
+    use window_list::on_screen_windows;
+
     const ON_SCREEN_ONLY: u32 = 1 << 0;
     const EXCLUDE_DESKTOP_ELEMENTS: u32 = 1 << 4;
     const NS_WINDOW_BELOW: isize = -1;
@@ -1003,52 +1007,6 @@ mod mac {
                 assert_eq!((ordered, space), (expected, expected));
             }
         }
-    }
-
-    fn number_for(entry: &AnyObject, key: &str) -> Option<i64> {
-        let key = NSString::from_str(key);
-        let value: Option<Retained<AnyObject>> = unsafe { msg_send![entry, objectForKey: &*key] };
-        value.map(|value| unsafe { msg_send![&*value, longLongValue] })
-    }
-
-    fn string_for(entry: &AnyObject, key: &str) -> Option<String> {
-        let key = NSString::from_str(key);
-        let value: Option<Retained<NSString>> = unsafe { msg_send![entry, objectForKey: &*key] };
-        value.map(|value| value.to_string())
-    }
-
-    fn on_screen_windows() -> Vec<Listed> {
-        let list =
-            unsafe { CGWindowListCopyWindowInfo(ON_SCREEN_ONLY | EXCLUDE_DESKTOP_ELEMENTS, 0) };
-        if list.is_null() {
-            return Vec::new();
-        }
-        let list_ref = unsafe { &*list };
-        let count: usize = unsafe { msg_send![list_ref, count] };
-        let mut infos = Vec::with_capacity(count);
-        for index in 0..count {
-            let entry: *mut AnyObject = unsafe { msg_send![list_ref, objectAtIndex: index] };
-            let Some(entry) = (unsafe { entry.as_ref() }) else {
-                continue;
-            };
-            let (Some(number), Some(owner), Some(layer)) = (
-                number_for(entry, "kCGWindowNumber"),
-                number_for(entry, "kCGWindowOwnerPID"),
-                number_for(entry, "kCGWindowLayer"),
-            ) else {
-                continue;
-            };
-            let window_server =
-                string_for(entry, "kCGWindowOwnerName").as_deref() == Some("Window Server");
-            infos.push(Listed {
-                number,
-                owner: owner as i32,
-                layer,
-                window_server,
-            });
-        }
-        unsafe { CFRelease(list.cast()) };
-        infos
     }
 
     fn placements(list: &[Listed]) -> Vec<Placement> {
