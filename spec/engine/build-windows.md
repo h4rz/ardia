@@ -405,6 +405,7 @@ a Windows build needs.
 | `chromium-video-super-resolution.patch` | applies (`mac,win`) | Mac and shared | Its compositor hunks are Mac only; a Windows version would sit in viz's Windows output surface |
 | `chromium-keep-old-frame-on-swap.patch` | left out (`mac`) | Mac only | Retains the displayed frame in the Mac browser compositor during tab swaps |
 | `chromium-keep-compositor-on-occlusion.patch` | left out (`mac`) | Mac only | Keeps the Mac browser compositor attached while its window is occluded |
+| `chromium-hold-compositor-for-recent-tabs.patch` | left out (`mac`) | Mac only | Keeps the Mac browser compositor of recently hidden tabs, suspended, for instant tab switches |
 | `chromium-mac-async-root-frame-sink-teardown.patch` | left out (`mac`) | Mac only | Its only change, the root frame sink's `maybe_wait_on_destruction` (#3688), is compiled for macOS alone, so taking it would move the Windows engine key and change nothing |
 | `chromium-windowless-page-screen-rects.patch` | applies (`mac,win`) | Mac and shared | Its `render_widget_host_impl.cc` half builds and stays inert until a host hides a page's widget; the `_mac.mm` half isn't compiled on Windows |
 | `chromium-mac-soft-navigation-time-origin.patch` | left out (`mac`) | Mac only | Its only change widens `soft_navigation_heuristics.cc`'s `#if BUILDFLAG(IS_FUCHSIA)` to the Mac (#4318), so on Windows it would only move the engine key |

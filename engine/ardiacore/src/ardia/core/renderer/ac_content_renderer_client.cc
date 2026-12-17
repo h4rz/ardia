@@ -131,7 +131,13 @@ class ACPageObserver : public content::RenderFrameObserver,
       render_frame()->GetWebFrame()->ExecuteScript(
           Source(PageColorScript(), "ardia://page-color"));
     }
-    InstallPageScript(context);
+    if (render_frame()->GetWebFrame()->Parent() || IsWebDocument()) {
+      InstallPageScript(context);
+      return;
+    }
+    receive_.Reset();
+    receive_context_.Reset();
+    installed_for_web_ = false;
   }
 
   static ACPageObserver* For(content::RenderFrame* frame) {

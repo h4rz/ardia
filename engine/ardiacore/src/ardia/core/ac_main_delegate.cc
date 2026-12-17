@@ -361,6 +361,32 @@ void QuietIdleTimers(base::CommandLine* command_line) {
   g_ardia_hybrid_scan_on_demand = true;
 }
 
+void MergeUnlessDecided(base::CommandLine* command_line,
+                        const char* list,
+                        std::string_view feature,
+                        std::string_view entry) {
+  if (!CommandLineDecidesFeature(*command_line, feature)) {
+    MergeFeatures(command_line, list, entry);
+  }
+}
+
+void TrimStartupAndSwitchWork(base::CommandLine* command_line) {
+  MergeUnlessDecided(command_line, switches::kDisableFeatures,
+                     "TabHoverCardImages", "TabHoverCardImages");
+  MergeUnlessDecided(command_line, switches::kEnableFeatures,
+                     "DeferSpellcheckInitialization",
+                     "DeferSpellcheckInitialization");
+  MergeUnlessDecided(command_line, switches::kEnableFeatures,
+                     "OnlyUseWindowResizeHelperOnResize",
+                     "OnlyUseWindowResizeHelperOnResize");
+  MergeUnlessDecided(
+      command_line, switches::kEnableFeatures, "LazyKeyedServiceInstantiation",
+      "LazyKeyedServiceInstantiation:"
+      "LazyKeyedServiceInstantiationExtensions/false/"
+      "LazyKeyedServiceInstantiationExtensionsApi/false/"
+      "LazyKeyedServiceInstantiationExtensionsSocketsAndUsb/false");
+}
+
 }
 
 std::optional<int> ACMainDelegate::BasicStartupComplete() {
@@ -382,6 +408,7 @@ std::optional<int> ACMainDelegate::BasicStartupComplete() {
     MergeFeatures(command_line, switches::kEnableFeatures, "WebContentsDiscard");
     ReportDanglingUnretainedWithoutCrashing(command_line);
     QuietIdleTimers(command_line);
+    TrimStartupAndSwitchWork(command_line);
   }
   if (command_line->HasSwitch(extensions::switches::kExtensionProcess)) {
     KeepMemoryReducer(command_line);
