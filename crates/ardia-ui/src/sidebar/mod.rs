@@ -23,6 +23,7 @@ pub mod member_icon;
 pub mod model;
 pub mod motion_clock;
 pub mod mouse_buttons;
+mod near_pages;
 pub mod overflow_menu;
 pub mod pager;
 pub mod paint_log;
@@ -1969,7 +1970,8 @@ pub(crate) fn swipe_handler(
     let order = c.state.profile_order.clone();
     let current = c.window.profile_id.clone();
     let enabled = c.window.kind != WindowKind::Incognito && order.len() > 1;
-    let redraw = crate::window::panes::redraw_here();
+    let redraw = crate::window::panes::redraw_here_keeping_parts();
+    let state = std::sync::Arc::clone(c.state);
     move |event, window, cx| {
         if !enabled {
             return;
@@ -2013,6 +2015,9 @@ pub(crate) fn swipe_handler(
                 _ => None,
             },
         };
+        if gesture == Some(Phase::Prepare) {
+            near_pages::warm_sections(&state, window_id.as_str(), &order, &current);
+        }
         let wheel = gesture.is_none();
         let lines = matches!(event.delta, ScrollDelta::Lines(_));
         let target = match gesture {
@@ -2079,7 +2084,7 @@ pub(crate) fn swipe_handler(
             window,
             cx,
         );
-        window.refresh();
+        window.request_redraw();
     }
 }
 

@@ -88,7 +88,6 @@ impl Destination {
         }
     }
 }
-pub const PROFILE_SLIDE: f32 = 24.0;
 pub const REMOVED_PIN_TITLE: &str = "Removed Pinned Tab";
 #[derive(Clone, Debug)]
 struct DockSlide {
@@ -162,7 +161,6 @@ pub struct BrowserWindowView {
     pub(crate) peek_motion: crate::content::peek_motion::PeekDriver,
     pub(crate) capture: crate::window::capture::CaptureUi,
     pub(crate) sidebar_edge: crate::window::sidebar_peek::SidebarEdge,
-    pub(crate) profile_switch: Option<(Instant, f32)>,
     pub(crate) shown_profile: ProfileId,
     pub(crate) confirm_close: bool,
     pub(crate) layout: Option<ChromeLayout>,
@@ -554,10 +552,7 @@ impl BrowserWindowView {
             natives: NativeViews::default(),
             popup_natives: NativeViews::default(),
             backdrop: BackdropDriver::default(),
-            ui: ChromeUi {
-                profile_alpha: 1.0,
-                ..ChromeUi::default()
-            },
+            ui: ChromeUi::default(),
             dock: Motion::rest(if shown { 1.0 } else { 0.0 }),
             dock_slide: None,
             slide_frames: None,
@@ -565,7 +560,6 @@ impl BrowserWindowView {
             peek_motion: Default::default(),
             capture: crate::window::capture::CaptureUi::new(cx.focus_handle()),
             sidebar_edge,
-            profile_switch: None,
             shown_profile: profile,
             confirm_close: false,
             layout: None,
@@ -1043,6 +1037,7 @@ impl BrowserWindowView {
             if before != shown_now {
                 ardia_telemetry::counts::count("window_pages_shown_this_turn");
                 window.redraw_this_turn();
+                let one_page_swap = before.len() == 1 && shown_now.len() == 1;
                 self.switch_hold = self.begin_switch_hold(before, &shown_now, cx);
                 self.schedule_switch_redraw(window, cx);
                 let woken = self.wake_switch_hold_page(window, cx);
@@ -1051,7 +1046,12 @@ impl BrowserWindowView {
                     .as_ref()
                     .map(|hold| hold.outgoing.is_some());
                 match keeps_a_page {
-                    None => self.finish_active_tab_switch(),
+                    None => {
+                        if one_page_swap {
+                            self.reveal_page_at_once(&shown_now[0], window, cx);
+                        }
+                        self.finish_active_tab_switch();
+                    }
                     Some(true) if !woken => {
                         ardia_telemetry::counts::count("tab_switch_page_wakes_refused");
                         self.release_tab_switch();
@@ -1117,10 +1117,6 @@ impl BrowserWindowView {
             let order = &self.state.profile_order;
             let from = order.iter().position(|p| *p == self.shown_profile);
             let to = order.iter().position(|p| *p == browser.profile_id);
-            let direction = match (from, to) {
-                (Some(from), Some(to)) if to < from => -1.0,
-                _ => 1.0,
-            };
             self.shown_profile = browser.profile_id.clone();
             if from.is_some() && to.is_some() {
                 crate::primitives::haptics::space_switch_tick();
@@ -1141,7 +1137,6 @@ impl BrowserWindowView {
             }
             if animate {
                 window.hold_interactive_motion();
-                self.profile_switch = Some((now, direction));
             }
             if self.panel.is_open() && !self.panel.is_hero() {
                 ardia_telemetry::counts::count("command_bar_closed_by_profile_switch");
@@ -4588,7 +4583,11 @@ impl BrowserWindowView {
         woken
     }
 
-    fn settle_switch_hold(&mut self, window: &mut Window) -> Option<(Option<TabId>, TabId)> {
+    fn settle_switch_hold(
+        &mut self,
+        window: &mut Window,
+        cx: &App,
+    ) -> Option<(Option<TabId>, TabId)> {
         use crate::window::switch_hold::Settled;
         let hold = self.switch_hold.as_ref()?;
         if self.shown_page_ids().as_slice() != [hold.incoming.clone()] {
@@ -4615,6 +4614,7 @@ impl BrowserWindowView {
                 return Some(held);
             }
             Settled::Drawn => {
+                self.reveal_page_at_once(&hold.incoming, window, cx);
                 ardia_telemetry::counts::count("tab_switch_pages_held_until_drawn");
                 ardia_telemetry::perf::sample(
                     "tab_switch_page_first_frame",
@@ -4856,7 +4856,7 @@ impl BrowserWindowView {
         self.natives.release_retired(self.gpui_window, cx);
         self.forget_page_watches_without_a_view();
         self.drop_switch_hold_that_lost_its_outgoing(cx);
-        let held = self.settle_switch_hold(window);
+        let held = self.settle_switch_hold(window, cx);
         let mut out = HashMap::new();
         let background = self.look.page_background();
         let radius = layout.frame.radius;
@@ -5399,26 +5399,6 @@ impl BrowserWindowView {
             self.title = title;
         }
     }
-
-    fn profile_slide(&mut self, now: Instant) -> bool {
-        let Some((start, direction)) = self.profile_switch else {
-            self.ui.profile_offset = 0.0;
-            self.ui.profile_alpha = 1.0;
-            return false;
-        };
-        let duration = crate::window::backdrop::CROSS_FADE.as_secs_f32();
-        let t = now.saturating_duration_since(start).as_secs_f32() / duration;
-        if t >= 1.0 {
-            self.profile_switch = None;
-            self.ui.profile_offset = 0.0;
-            self.ui.profile_alpha = 1.0;
-            return false;
-        }
-        let eased = Curve::EaseOut.apply(t);
-        self.ui.profile_offset = direction * PROFILE_SLIDE * (1.0 - eased);
-        self.ui.profile_alpha = 0.35 + 0.65 * eased;
-        true
-    }
 }
 
 pub fn peek_page_of(page: Rect, toolbar_lift: f32) -> Rect {
@@ -5598,7 +5578,6 @@ impl BrowserWindowView {
         );
         self.pager_tint(window, cx, now);
         let fading = self.sync_platform(&layout, window, cx, now);
-        let sliding = self.profile_slide(now);
         self.overlays.close_history_of(active_id.as_ref());
         self.overlays
             .place_history(crate::window::page_overlays::HistoryPlacement::of(&layout));
@@ -5688,8 +5667,7 @@ impl BrowserWindowView {
         let capture_scene = self.sync_capture(layout.page(), window, cx);
         let toolbar_gliding = toolbar_moving
             && crate::content::auto_hide::with_motion(&self.window_id, |m| m.gliding(now));
-        if sliding
-            || toolbar_gliding
+        if toolbar_gliding
             || self.dock.running(now)
             || self.peek.running(now)
             || crate::sidebar::pager::settling(self.window_id.as_str())
