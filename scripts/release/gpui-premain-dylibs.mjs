@@ -8,7 +8,8 @@ const USAGE = `usage: scripts/release/gpui-premain-dylibs.mjs <Ardia.app | Mach-
 
 Fails when the app's executable makes dyld load a library from outside the OS before main(): every
 LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB, LC_LOAD_UPWARD_DYLIB and LC_LAZY_LOAD_DYLIB of every
-architecture (otool -l) must name /usr/lib/ or /System/Library/, or match PREMAIN_ALLOWED. A library loaded
+architecture (otool -l) must name /usr/lib/ or /System/Library/, or match PREMAIN_ALLOWED, and never match
+PREMAIN_FORBIDDEN, the OS frameworks only a feature loads after main() with dlopen. A library loaded
 there is mapped, bound and signature-checked before Ardia's first line runs, on every launch (#8222). An
 allowed entry the executable no longer loads is printed as a
 note, never a failure, so dropping one passes and its entry can go in the same or a later change.
@@ -29,6 +30,14 @@ export const PREMAIN_ALLOWED = [
     name: /^@executable_path\/\.\.\/Frameworks\/Chromium Framework\.framework\/Versions\/[^/]+\/Chromium Framework$/,
     commands: ["LC_LOAD_WEAK_DYLIB"],
     why: "#6517's -weak_library; #8221 drops it and this entry goes with it",
+  },
+];
+
+export const PREMAIN_FORBIDDEN = [
+  {
+    id: "translation-shim",
+    name: /^\/System\/Library\/Frameworks\/(SwiftUI|Translation|_Translation_SwiftUI|NaturalLanguage)\.framework\//,
+    why: "page translation's frameworks load with Contents/Frameworks/libardia_translate.dylib on first use (#8221)",
   },
 ];
 
@@ -62,7 +71,7 @@ export function parseLoadCommands(otool) {
 
 const isSystem = (path) => SYSTEM_PREFIXES.some((prefix) => path.startsWith(prefix));
 
-export function premainVerdict({ slices }, allowed = PREMAIN_ALLOWED) {
+export function premainVerdict({ slices }, allowed = PREMAIN_ALLOWED, forbidden = PREMAIN_FORBIDDEN) {
   const used = new Set();
   const unexpected = [];
   const seen = new Set();
@@ -74,6 +83,11 @@ export function premainVerdict({ slices }, allowed = PREMAIN_ALLOWED) {
       seen.add(key);
       if (judged.has(key)) continue;
       judged.add(key);
+      const banned = forbidden.find((f) => f.name.test(load.name));
+      if (banned) {
+        unexpected.push({ command: load.command, name: load.name, ...(arch ? { arch } : {}), forbidden: banned.id });
+        continue;
+      }
       if (isSystem(load.name)) continue;
       const entry = allowed.find((a) => a.name.test(load.name) && (!a.commands || a.commands.includes(load.command)) && (!a.systemRpathOnly || systemRpathFirst));
       if (entry) used.add(entry.id);
@@ -124,7 +138,7 @@ function main(args) {
   for (const id of verdict.unused) console.log(`note: ${id} is allowed in PREMAIN_ALLOWED but no longer loaded; remove its entry`);
   if (verdict.unexpected.length) {
     console.error(`gpui-premain-dylibs: ${executable} makes dyld load a library from outside the OS before main(), which a cold launch maps and signature-checks before Ardia runs (#8222):`);
-    for (const load of verdict.unexpected) console.error(`  ${load.command} ${load.name}${load.arch ? ` (${load.arch})` : ""}`);
+    for (const load of verdict.unexpected) console.error(`  ${load.command} ${load.name}${load.arch ? ` (${load.arch})` : ""}${load.forbidden ? ` (PREMAIN_FORBIDDEN ${load.forbidden})` : ""}`);
     console.error("Load it after main() with dlopen instead, or add it to PREMAIN_ALLOWED in scripts/release/gpui-premain-dylibs.mjs with the cold-launch cost measured.");
     return 1;
   }

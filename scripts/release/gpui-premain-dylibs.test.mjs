@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { PREMAIN_ALLOWED, executableOf, parseLoadCommands, premainVerdict } from "./gpui-premain-dylibs.mjs";
+import { PREMAIN_ALLOWED, PREMAIN_FORBIDDEN, executableOf, parseLoadCommands, premainVerdict } from "./gpui-premain-dylibs.mjs";
 
 const script = join(dirname(fileURLToPath(import.meta.url)), "gpui-premain-dylibs.mjs");
 
@@ -123,4 +123,15 @@ test("a real executable linked against a library outside the OS fails, and one w
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("SwiftUI, Translation and NaturalLanguage never load before main(), weak or not, though they are the OS's (#8221)", () => {
+  const frameworks = ["SwiftUI", "Translation", "_Translation_SwiftUI", "NaturalLanguage"].map((name) => `/System/Library/Frameworks/${name}.framework/Versions/A/${name}`);
+  for (const name of frameworks) {
+    for (const cmd of ["LC_LOAD_DYLIB", "LC_LOAD_WEAK_DYLIB"]) {
+      assert.deepEqual(premainVerdict(parseLoadCommands(SYSTEM + load(cmd, name))).unexpected, [{ command: cmd, name, forbidden: "translation-shim" }], `${cmd} ${name}`);
+    }
+  }
+  assert.deepEqual(premainVerdict(parseLoadCommands(SYSTEM + load("LC_LOAD_DYLIB", "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"))).unexpected, []);
+  assert.deepEqual(PREMAIN_FORBIDDEN.map((entry) => entry.id), ["translation-shim"]);
 });

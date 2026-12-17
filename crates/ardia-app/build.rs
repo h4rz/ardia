@@ -29,6 +29,7 @@ struct SwiftModule {
     module: &'static str,
     library: &'static str,
     cfg: &'static str,
+    dynamic: bool,
     failure: &'static str,
 }
 
@@ -39,6 +40,7 @@ fn modules() -> Vec<SwiftModule> {
             module: "ArdiaTranslate",
             library: "ardia_translate",
             cfg: "translate_shim",
+            dynamic: true,
             failure: "swiftc couldn't build the translation shim, so page translation is off",
         },
         SwiftModule {
@@ -46,9 +48,45 @@ fn modules() -> Vec<SwiftModule> {
             module: "ArdiaPopovers",
             library: "ardia_popovers",
             cfg: "popover_shim",
+            dynamic: false,
             failure: "swiftc couldn't build the native popovers, so they fall back to the built-in panels",
         },
     ]
+}
+
+fn link_flags(module: &SwiftModule) -> Vec<String> {
+    if !module.dynamic {
+        return vec!["-static".to_owned()];
+    }
+    let install_name = format!("@rpath/lib{}.dylib", module.library);
+    [
+        "-install_name",
+        &install_name,
+        "-weak_framework",
+        "Translation",
+    ]
+    .iter()
+    .flat_map(|flag| ["-Xlinker".to_owned(), (*flag).to_owned()])
+    .collect()
+}
+
+fn beside_binary(out_dir: &str, library: &Path) {
+    let Some(profile) = Path::new(out_dir)
+        .ancestors()
+        .find(|dir| dir.file_name().is_some_and(|name| name == "build"))
+        .and_then(Path::parent)
+    else {
+        return;
+    };
+    let Some(name) = library.file_name() else {
+        return;
+    };
+    if let Err(problem) = std::fs::copy(library, profile.join(name)) {
+        println!(
+            "cargo:warning=the translation library didn't reach {}: {problem}",
+            profile.display()
+        );
+    }
 }
 
 fn build_module(module: &SwiftModule, manifest: &str, out_dir: &str, arch: &str) -> bool {
@@ -56,14 +94,13 @@ fn build_module(module: &SwiftModule, manifest: &str, out_dir: &str, arch: &str)
     if sources.is_empty() {
         return false;
     }
-    let library = Path::new(out_dir).join(format!("lib{}.a", module.library));
+    let extension = if module.dynamic { "dylib" } else { "a" };
+    let library = Path::new(out_dir).join(format!("lib{}.{extension}", module.library));
     let target = format!("{arch}-apple-macos12.0");
     let built = Command::new("xcrun")
+        .args(["swiftc", "-parse-as-library", "-emit-library"])
+        .args(link_flags(module))
         .args([
-            "swiftc",
-            "-parse-as-library",
-            "-emit-library",
-            "-static",
             "-module-name",
             module.module,
             "-target",
@@ -81,9 +118,17 @@ fn build_module(module: &SwiftModule, manifest: &str, out_dir: &str, arch: &str)
         println!("cargo:warning={}", module.failure);
         return false;
     }
+    println!("cargo:rustc-cfg={}", module.cfg);
+    if module.dynamic {
+        println!(
+            "cargo:rustc-env=ARDIA_TRANSLATE_DYLIB={}",
+            library.display()
+        );
+        beside_binary(out_dir, &library);
+        return false;
+    }
     println!("cargo:rustc-link-search=native={out_dir}");
     println!("cargo:rustc-link-lib=static={}", module.library);
-    println!("cargo:rustc-cfg={}", module.cfg);
     true
 }
 
@@ -112,11 +157,11 @@ fn main() {
     let (Ok(manifest), Ok(out_dir)) = (env::var("CARGO_MANIFEST_DIR"), env::var("OUT_DIR")) else {
         return;
     };
-    let built: Vec<bool> = modules()
-        .iter()
-        .map(|module| build_module(module, &manifest, &out_dir, arch))
-        .collect();
-    if !built.contains(&true) {
+    let mut linked = false;
+    for module in modules() {
+        linked |= build_module(&module, &manifest, &out_dir, arch);
+    }
+    if !linked {
         return;
     }
     if let Some(sdk) = output("xcrun", &["--sdk", "macosx", "--show-sdk-path"]) {
@@ -131,7 +176,4 @@ fn main() {
         );
     }
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
-    if built[0] {
-        println!("cargo:rustc-link-arg=-Wl,-weak_framework,Translation");
-    }
 }
