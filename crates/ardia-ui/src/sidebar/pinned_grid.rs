@@ -1577,7 +1577,14 @@ pub fn pinned_grid(
                 )
             }
         };
+        let active_bits = match cell {
+            TileCell::Tab(tab) => crate::window::active_switch::row_bits(c, [&tab.id]),
+            TileCell::Folder { members, .. } => {
+                crate::window::active_switch::row_bits(c, members.iter().map(|t| &t.id))
+            }
+        };
         let tile_deps = tabs_hash
+            ^ active_bits.rotate_left(53)
             ^ u64::from(width.to_bits()).rotate_left(7)
             ^ glass_group.rotate_left(13)
             ^ scale.bits().rotate_left(23)

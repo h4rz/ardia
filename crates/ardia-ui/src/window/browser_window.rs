@@ -64,7 +64,10 @@ use crate::window::retiring_page::{RETIRING_SUFFIX, retiring_slot, retiring_swap
 
 mod menu_focus;
 mod overlay_catcher;
+mod store_draw;
 mod switch_redraw;
+
+use store_draw::{StoreDiff, StoreDraw};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Destination {
@@ -143,7 +146,7 @@ pub struct BrowserWindowView {
     pub(crate) replace_input: Entity<TextInput>,
     pub(crate) rename_input: Entity<TextInput>,
     pub(crate) people: Entity<crate::profiles::layer::PeopleLayer>,
-    pub(crate) report_sheet: Entity<crate::report::sheet::ReportSheetView>,
+    pub(crate) report_sheet: Option<Entity<crate::report::sheet::ReportSheetView>>,
     pub(crate) site: crate::site::SiteUi,
     pub(crate) downloads_motion: crate::popovers::downloads::Motion,
     pub(crate) native_popovers: crate::native_popover::NativePopovers,
@@ -222,6 +225,7 @@ pub struct BrowserWindowView {
     overlay_state: OverlayState,
     pub(crate) pointer_exited: bool,
     keeps_key_appearance: Option<bool>,
+    styled_decorations: gpui::Decorations,
     pub(crate) extension_paste: crate::window::extension_new_tab_keys::ExtensionPaste,
     _store: StoreLink,
     _host: HostLink,
@@ -393,14 +397,6 @@ impl BrowserWindowView {
         let people = cx.new(|_| {
             crate::profiles::layer::PeopleLayer::new(Arc::clone(&host), window_id.clone())
         });
-        let report_sheet = cx.new(|cx| {
-            crate::report::sheet::ReportSheetView::new(
-                Arc::clone(&host),
-                window_id.clone(),
-                window,
-                cx,
-            )
-        });
         let rename_focus = rename_input.focus_handle(cx);
         let sidebar_edge = crate::window::sidebar_peek::SidebarEdge::new(window, cx);
         let toast_focus = [cx.focus_handle(), cx.focus_handle()];
@@ -473,7 +469,7 @@ impl BrowserWindowView {
                 {
                     ardia_telemetry::counts::count("calendar_alerts_kept_with_pip");
                 }
-                this.restyle(window, cx);
+                this.restyle_on_activation(window, cx);
                 this.bar_key_changed(window, cx);
                 this.restore_focus_on_activation(window, cx);
             }),
@@ -496,9 +492,10 @@ impl BrowserWindowView {
                 this.toast_focus_changed(window, cx)
             }));
         }
-        let store = StoreLink::scoped(
+        let store = StoreLink::scoped_from_revision(
             host.store(),
             Interest::Topics(Topics::ALL),
+            applied_revision,
             window,
             cx,
             Self::on_store_change,
@@ -549,7 +546,7 @@ impl BrowserWindowView {
             replace_input,
             rename_input,
             people,
-            report_sheet,
+            report_sheet: None,
             site: crate::site::SiteUi::new(),
             downloads_motion: crate::popovers::downloads::Motion::default(),
             native_popovers: crate::native_popover::NativePopovers::default(),
@@ -626,14 +623,13 @@ impl BrowserWindowView {
             overlay_state: OverlayState::default(),
             pointer_exited: false,
             keeps_key_appearance: None,
+            styled_decorations: window.window_decorations(),
             extension_paste,
             synced: None,
             _store: store,
             _host: host_link,
             _subscriptions: subscriptions,
         };
-        view.panel
-            .warm_active_index(&view.state, &view.window_id, cx);
         view.ntp_reveal.prime(
             view.state
                 .active_tab(view.window_id.as_str())
@@ -650,6 +646,7 @@ impl BrowserWindowView {
         view.backdrop
             .apply(window, crate::sidebar::motion_clock::now());
         window.focus(&view.focus, cx);
+        view.first_sync(window, cx);
         view
     }
 
@@ -741,17 +738,6 @@ impl BrowserWindowView {
     }
 
     fn sync_theme_key_look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sync_key_appearance(window, cx);
-        self.backdrop.retarget(self.backdrop_spec(window, cx));
-        cx.notify();
-    }
-
-    fn restyle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.host
-            .note_system_dark(crate::look::system_dark(window.appearance()));
-        self.look
-            .refresh(&self.state, self.window_id.as_str(), window.appearance());
-        self.sync_input_styles(cx);
         self.sync_key_appearance(window, cx);
         self.backdrop.retarget(self.backdrop_spec(window, cx));
         cx.notify();
@@ -962,7 +948,7 @@ impl BrowserWindowView {
             change.state,
             change.revision,
             change.topics,
-            quiet,
+            StoreDraw::quiet(quiet),
             window,
             cx,
         );
@@ -990,7 +976,7 @@ impl BrowserWindowView {
 
     pub(crate) fn on_store(&mut self, topics: Topics, window: &mut Window, cx: &mut Context<Self>) {
         let (revision, next) = self.host.store().current();
-        self.apply_store(next, revision, topics, false, window, cx);
+        self.apply_store(next, revision, topics, StoreDraw::Full, window, cx);
     }
 
     pub fn sync_store(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1002,7 +988,7 @@ impl BrowserWindowView {
             return;
         }
         ardia_telemetry::counts::count("window_pages_shown_before_store_batch");
-        self.apply_store(next, revision, Topics::ALL, false, window, cx);
+        self.apply_store(next, revision, Topics::ALL, StoreDraw::Full, window, cx);
     }
 
     fn apply_store(
@@ -1010,7 +996,7 @@ impl BrowserWindowView {
         next: Arc<BrowserState>,
         revision: u64,
         topics: Topics,
-        quiet: bool,
+        draw: StoreDraw,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1025,6 +1011,11 @@ impl BrowserWindowView {
         let library_only = changed && self.state.same_apart_from_library(&next);
         let tab_details_only =
             changed && !library_only && crate::window::panes::page_details_only(&self.state, &next);
+        let active_tab_only = changed
+            && !library_only
+            && !tab_details_only
+            && crate::window::active_switch::active_tab_only(&self.state, &next, &self.window_id);
+        let diff = StoreDiff::of(library_only, tab_details_only, active_tab_only);
         let shown_before = changed.then(|| self.shown_page_ids());
         let redraw_card = !tab_details_only
             || shown_before
@@ -1280,28 +1271,7 @@ impl BrowserWindowView {
         self.follow_new_tab_linger(cx);
         self.restore_page_focus(window, cx);
         self.restore_focus_after_peek(window, cx);
-        if quiet {
-            if redraw_card {
-                self.card_pane.invalidate(cx);
-            }
-        } else if library_only {
-            ardia_telemetry::counts::count("window_library_updates_kept_parts");
-            self.sidebar_state = None;
-            self.sidebar_pane.redraw_keeping_parts(cx);
-            self.strip_pane.redraw_keeping_parts(cx);
-            self.card_pane.redraw_keeping_parts(cx);
-        } else if tab_details_only {
-            ardia_telemetry::counts::count("window_tab_updates_kept_rows");
-            self.sidebar_state = None;
-            self.sidebar_pane.redraw_keeping_parts(cx);
-            self.strip_pane.redraw_keeping_parts(cx);
-            if redraw_card {
-                self.card_pane.invalidate(cx);
-            }
-        } else {
-            self.sidebar_state = None;
-            cx.notify();
-        }
+        self.redraw_after_store(draw, diff, redraw_card, cx);
     }
 
     fn settle_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2369,7 +2339,8 @@ impl BrowserWindowView {
         if !quiet {
             cx.notify();
         }
-        self.apply_store(next, revision, Topics::CHROME, quiet, window, cx);
+        let draw = StoreDraw::quiet(quiet);
+        self.apply_store(next, revision, Topics::CHROME, draw, window, cx);
     }
 
     fn prepare_panel(
@@ -5893,6 +5864,7 @@ impl BrowserWindowView {
             self.ui.overlay_closed_epoch =
                 crate::primitives::hover_fill::note_overlay_closed(self.gpui_window);
         }
+        let report_sheet = self.report_sheet(window, cx);
         let mut ui = self.ui.clone().with_scale(window);
         ui.zoom_bubble = self.site.zoom_bubble;
         ui.snapshot_epoch = window.view_cache_epoch();
@@ -6681,7 +6653,7 @@ impl BrowserWindowView {
                     || super::preview_hooks::alert_active(cx),
             ))
             .child(self.people.clone())
-            .child(self.report_sheet.clone())
+            .children(report_sheet)
             .when_some(
                 crate::onboarding::tour::overlay(&chrome, &self.emit, window, cx),
                 |this, tour| this.child(deferred(tour).with_priority(3)),
