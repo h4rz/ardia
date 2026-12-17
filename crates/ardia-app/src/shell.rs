@@ -1793,11 +1793,21 @@ pub fn install(
     }
     crate::plugins::v3::install_ui(cx, &coordinator);
     let mut shell = Shell::new(coordinator.clone(), mode);
+    bind_launch_shortcuts(&coordinator, cx);
     coordinator.show_windows_before_tabs();
     coordinator.start();
     let opened_first = shell.run_pump(cx);
     cx.spawn(async move |cx| pump::keep_pumping(shell, wakes, opened_first, cx).await)
         .detach();
+}
+
+fn bind_launch_shortcuts(coordinator: &AppCoordinator, cx: &mut App) {
+    let state = coordinator.store().snapshot();
+    let _settled = cx.new(|cx: &mut Context<()>| {
+        #[cfg(target_os = "macos")]
+        ardia_ui::keybindings::set_shift_layer(crate::global_hotkey::live_shift_layer(), cx);
+        ardia_ui::keybindings::sync(&state, cx);
+    });
 }
 
 fn prewarm_ui_fonts(cx: &App) {
@@ -3031,6 +3041,26 @@ mod tests {
         assert_eq!(flush(&mut shell, cx, &mut wakes), None);
         assert_eq!(shell.shortcut_resolutions, 3);
         assert_eq!(installs.get(), 4);
+    }
+
+    #[gpui::test]
+    fn launch_binds_the_keymap_the_first_window_would_otherwise_reinstall(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let state = world.app.store().snapshot();
+        cx.update(ardia_ui::bind_global_keybindings);
+        assert!(
+            cx.update(|cx| ardia_ui::keybindings::sync(&state, cx)),
+            "the boot defaults alone leave the first window a keymap to reinstall"
+        );
+        cx.update(ardia_ui::bind_global_keybindings);
+        cx.update(|cx| super::bind_launch_shortcuts(&world.app, cx));
+        assert!(
+            !cx.update(|cx| ardia_ui::keybindings::sync(&state, cx)),
+            "the first window's sync_shortcuts finds the launch keymap already bound"
+        );
     }
 
     #[cfg(target_os = "macos")]
