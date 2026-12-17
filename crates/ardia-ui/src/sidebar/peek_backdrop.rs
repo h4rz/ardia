@@ -96,6 +96,7 @@ pub fn panel_rim(look: &Look, radius: f32) -> Div {
         .absolute()
         .inset_0()
         .rounded(px(radius))
+        .continuous_corners()
         .border(px(PANEL_RIM))
         .border_color(hsla(look.surface().theme.roles.panel_border))
 }

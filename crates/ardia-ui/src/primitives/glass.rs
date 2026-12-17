@@ -289,6 +289,7 @@ pub fn vibrancy_backdrop(
         .absolute()
         .inset_0()
         .rounded(px(radius))
+        .continuous_corners()
         .state(if keep_active {
             gpui::VisualEffectState::Active
         } else {

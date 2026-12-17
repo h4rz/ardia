@@ -677,7 +677,8 @@ mod mac {
                 reveal.drawn,
                 PEEK_IN.as_millis()
             );
-            let peek_top = f32::from(ardia_theme::layout::PAGE_FRAME_DEFAULT);
+            let peek_top = f32::from(ardia_theme::layout::PAGE_FRAME_DEFAULT)
+                + ardia_theme::layout::PEEK_EXTRA_GAP;
             run.point_at_top(peek_top + PEEK_HEIGHT / 2.0, Duration::ZERO);
             run.settle();
             let hide = run.point_at_top(STRIP_PEEK_AWAY_Y, Duration::from_secs(2));
