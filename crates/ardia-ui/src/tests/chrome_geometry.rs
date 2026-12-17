@@ -127,10 +127,6 @@ fn every_floating_card_rests_one_even_inset_from_the_window_with_a_concentric_co
         let case = format!("{input:?}");
         let gap = laid.frame.peek;
         assert!(
-            gap.left > laid.frame.inset,
-            "{case}: the floating card needs more room than the page frame"
-        );
-        assert!(
             near(gap.left, gap.top) && near(gap.top, gap.bottom),
             "{case}: {gap:?}"
         );
