@@ -6,7 +6,7 @@ pub const PAGE_FRAME_MIN: u8 = 0;
 pub const PAGE_FRAME_MAX: u8 = 12;
 pub const PAGE_FRAME_DEFAULT: u8 = 9;
 pub const SPLIT_MIN_GAP: f32 = 2.0;
-pub const PEEK_EXTRA_GAP: f32 = 2.0;
+pub const MIN_PEEK_GAP: f32 = 1.0;
 pub const PEEK_EDGE_STRIP: f32 = 3.0;
 pub const TAB_DRAG_EDGE_STRIP: f32 = 8.0;
 pub const PEEK_HOLD_SLACK: f32 = 40.0;
@@ -94,7 +94,7 @@ impl PageFrame {
     }
 
     fn with_corner(inset: f32, radius: f32, corner: f32) -> Self {
-        let peek_gap = inset + PEEK_EXTRA_GAP;
+        let peek_gap = inset.max(MIN_PEEK_GAP);
         PageFrame {
             inset,
             radius,
@@ -657,7 +657,7 @@ mod tests {
         let zero = PageFrame::default_window(0.0);
         assert_eq!(
             (zero.peek.left, zero.peek.top, zero.peek.bottom),
-            (2.0, 2.0, 2.0)
+            (1.0, 1.0, 1.0)
         );
         assert_eq!(zero.split_gap, 2.0);
         let wide = PageFrame::default_window(12.0);
@@ -670,7 +670,7 @@ mod tests {
         );
         assert_eq!(PageFrame::default_window(4.0).edge_watch_band(), 3.0);
         assert_eq!(PageFrame::default_window(12.0).edge_watch_band(), 3.0);
-        assert_eq!(PageFrame::default_window(9.0).peek_hold_width(190.0), 241.0);
+        assert_eq!(PageFrame::default_window(9.0).peek_hold_width(190.0), 239.0);
     }
 
     #[test]
