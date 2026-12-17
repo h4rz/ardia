@@ -348,7 +348,6 @@ pub struct PaneSlot<S: PaneSpec> {
     parts: Rc<PaneParts>,
     entity: Entity<Pane<S>>,
     notified: bool,
-    live: bool,
     _stir_watch: gpui::Subscription,
 }
 
@@ -370,13 +369,8 @@ impl<S: PaneSpec> PaneSlot<S> {
             parts,
             entity,
             notified: false,
-            live: false,
             _stir_watch,
         }
-    }
-
-    pub fn set_live(&mut self, live: bool) {
-        self.live = live;
     }
 
     pub fn id(&self) -> EntityId {
@@ -409,9 +403,8 @@ impl<S: PaneSpec> PaneSlot<S> {
             .entity
             .update(cx, |pane, _| pane.accept(source, spec, keep_background));
         let notified = std::mem::take(&mut self.notified);
-        let live = self.parts.is_live(self.live);
         let stirred = self.parts.stirred.take();
-        let fresh = draws_fresh_now(self.entity.entity_id(), live, stirred, changed, notified);
+        let fresh = draws_fresh_now(self.entity.entity_id(), stirred, changed, notified);
         let view = if fresh {
             self.entity.clone().into_any_element()
         } else {
@@ -444,22 +437,15 @@ fn take_holed(pane: EntityId) -> bool {
 
 pub(crate) fn draws_fresh_now(
     pane: EntityId,
-    live: bool,
     stirred: bool,
     changed: bool,
     notified: bool,
 ) -> bool {
-    draws_fresh(live, stirred, take_holed(pane), changed, notified)
+    draws_fresh(stirred, take_holed(pane), changed, notified)
 }
 
-pub(crate) fn draws_fresh(
-    live: bool,
-    stirred: bool,
-    holed: bool,
-    changed: bool,
-    notified: bool,
-) -> bool {
-    live || stirred || holed || (changed && !notified)
+pub(crate) fn draws_fresh(stirred: bool, holed: bool, changed: bool, notified: bool) -> bool {
+    stirred || holed || (changed && !notified)
 }
 
 thread_local! {
@@ -502,9 +488,6 @@ impl Redraw {
         let parts = self
             .pane
             .and_then(|pane| cx.try_global::<Panes>()?.0.get(&pane).cloned());
-        if let Some(parts) = &parts {
-            parts.note_activity();
-        }
         match (self.part, self.pane) {
             (Some(part), _) => cx.notify(part),
             (None, Some(pane)) => {
@@ -642,12 +625,12 @@ mod hole_tests {
         drawing_in(pane, || note_hole_in(None));
         let holed = take_holed(pane);
         assert!(
-            draws_fresh(false, false, holed, false, false),
+            draws_fresh(false, holed, false, false),
             "an idle, unchanged pane with a hole is drawn fresh instead of from its cache"
         );
         let holed = take_holed(pane);
         assert!(
-            !draws_fresh(false, false, holed, false, false),
+            !draws_fresh(false, holed, false, false),
             "once it stops drawing a hole it can be cached again"
         );
         note_hole_in(Some(pane));

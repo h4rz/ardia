@@ -1,7 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, Context, Element, ElementId, Entity, EntityId, GlobalElementId,
@@ -32,7 +31,6 @@ struct Slot {
 #[derive(Default)]
 pub(super) struct PaneParts {
     slots: RefCell<HashMap<SharedString, Slot>>,
-    active: Cell<Option<Instant>>,
     pub(super) stirred: Cell<bool>,
 }
 
@@ -49,8 +47,6 @@ thread_local! {
         RefCell::new(std::collections::HashSet::new());
 }
 
-const ACTIVE_FOR: Duration = Duration::from_millis(1000);
-
 impl PaneParts {
     #[cfg(test)]
     pub(super) fn renders(&self, cx: &App) -> u64 {
@@ -59,17 +55,6 @@ impl PaneParts {
             .values()
             .map(|slot| slot.entity.read(cx).renders)
             .sum()
-    }
-
-    pub(super) fn note_activity(&self) {
-        self.active.set(Some(crate::sidebar::motion_clock::now()));
-    }
-
-    pub(super) fn is_live(&self, live: bool) -> bool {
-        live && self
-            .active
-            .get()
-            .is_some_and(|at| crate::sidebar::motion_clock::since(at) < ACTIVE_FOR)
     }
 
     fn prune(&self, stamp: u64) {
@@ -111,14 +96,6 @@ fn forget_holes(parts: Vec<EntityId>) {
         let mut holed = holed.borrow_mut();
         for part in parts {
             holed.remove(&part);
-        }
-    });
-}
-
-pub fn note_building_activity() {
-    BUILDING.with_borrow(|building| {
-        if let Some(building) = building {
-            building.parts.note_activity();
         }
     });
 }
@@ -530,18 +507,6 @@ impl Element for PartElement {
 #[cfg(test)]
 mod hole_tests {
     use super::*;
-
-    #[test]
-    fn resting_the_pointer_does_not_renew_pane_activity() {
-        let _clock = crate::tests::support::SteppedClock::start();
-        let parts = PaneParts::default();
-        parts.note_activity();
-        crate::sidebar::motion_clock::advance(ACTIVE_FOR / 2);
-        assert!(parts.is_live(true));
-        assert!(!parts.is_live(false));
-        crate::sidebar::motion_clock::advance(ACTIVE_FOR / 2);
-        assert!(!parts.is_live(true));
-    }
 
     #[gpui::test]
     fn a_hole_marks_every_part_it_was_built_in_so_none_of_them_is_cached(

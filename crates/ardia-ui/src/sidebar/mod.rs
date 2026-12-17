@@ -1198,9 +1198,6 @@ fn page(c: &Chrome, profile: &ProfileId, page_height: f32, top_apps_anchored: bo
         span.offset,
         crate::sidebar::motion_clock::now(),
     );
-    if scrolling {
-        crate::window::parts::note_building_activity();
-    }
     let first_rows = handle.bounds_for_item(0);
     let rows_height = first_rows.map(|b| crate::scale::points(b.size.height));
     let measured_room = first_rows.map_or(glow_room, |b| {

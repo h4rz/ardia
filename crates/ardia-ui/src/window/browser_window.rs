@@ -418,9 +418,9 @@ impl BrowserWindowView {
             }),
             cx.on_release(|this, cx| this.release(cx)),
             cx.observe_self(|this, cx| {
-                this.sidebar_pane.invalidate(cx);
-                this.strip_pane.invalidate(cx);
-                this.card_pane.invalidate(cx);
+                this.sidebar_pane.redraw_keeping_parts(cx);
+                this.strip_pane.redraw_keeping_parts(cx);
+                this.card_pane.redraw_keeping_parts(cx);
             }),
             cx.observe_global::<crate::chrome_slots::SlotsChanged>(|this, cx| {
                 this.sidebar_state = None;
@@ -438,7 +438,7 @@ impl BrowserWindowView {
                     &this.window_id,
                     visibility.is_visible(),
                 );
-                cx.refresh_windows();
+                cx.notify();
             }),
             cx.observe_global_in::<crate::look::DisplayOptions>(window, |this, window, cx| {
                 this.restyle(window, cx)
@@ -1042,7 +1042,7 @@ impl BrowserWindowView {
             let shown_now = self.shown_page_ids();
             if before != shown_now {
                 ardia_telemetry::counts::count("window_pages_shown_this_turn");
-                window.draw_this_turn();
+                window.redraw_this_turn();
                 self.switch_hold = self.begin_switch_hold(before, &shown_now, cx);
                 self.schedule_switch_redraw(window, cx);
                 let woken = self.wake_switch_hold_page(window, cx);
@@ -3595,9 +3595,9 @@ impl BrowserWindowView {
                     ardia_telemetry::counts::add_for(consent.as_ref(), outcome, 1);
                 }
             });
-            window.refresh();
+            window.request_redraw();
         });
-        window.refresh();
+        window.request_redraw();
     }
 
     fn current_page_view(&self, tab: &TabId) -> Option<ardia_engine::NativeViewHandle> {
@@ -3750,9 +3750,9 @@ impl BrowserWindowView {
                     host.focus_page(tab);
                 }
             });
-            window.refresh();
+            window.request_redraw();
         });
-        window.refresh();
+        window.request_redraw();
     }
 
     fn page_keeps_keys_after_commit(&self, tab: &TabId, window: &Window, cx: &App) -> bool {
@@ -6068,10 +6068,7 @@ impl BrowserWindowView {
             sections: &drawn_sections,
             ..chrome
         };
-        let pointer = crate::scale::logical_point(window.mouse_position());
         let mut place_sidebar = |rect: Rect| {
-            self.sidebar_pane
-                .set_live(rect.contains(pointer.0, pointer.1));
             self.sidebar_pane
                 .place(&sidebar_chrome, &SidebarSpec { rect }, cx)
         };
@@ -6102,8 +6099,6 @@ impl BrowserWindowView {
             view => view,
         };
         let strip_view = layout.strip.and_then(|rect| {
-            self.strip_pane
-                .set_live(rect.contains(pointer.0, pointer.1));
             let view = self.strip_pane.place(&chrome, &TabStripSpec { rect }, cx);
             if root_replaced {
                 root_portal.push((SlotId::TabStripRoot.as_str().into(), view));
