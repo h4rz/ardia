@@ -372,10 +372,6 @@ impl AppCoordinator {
         self.apply_link_keys(&state, &engine);
         self.apply_selection_search(&state, engine.as_ref());
         let requested = self.bridge.lock().gpui_requested.len();
-        let shows_before_tabs = show_windows_first
-            && self
-                .shows_windows_before_tabs
-                .load(std::sync::atomic::Ordering::Acquire);
         let primary_tabs_shown = self
             .first_window_tabs_shown
             .load(std::sync::atomic::Ordering::Acquire);
@@ -383,6 +379,7 @@ impl AppCoordinator {
             && self
                 .shows_windows_before_tabs
                 .load(std::sync::atomic::Ordering::Acquire);
+        let shows_before_tabs = show_windows_first && holding_for_primary;
         let primary = primary_browser_window(&state);
         let only_window = if holding_for_primary {
             primary.as_ref()
@@ -393,6 +390,7 @@ impl AppCoordinator {
         #[cfg(windows)]
         self.hold_wanted_pages();
         if shows_before_tabs && self.bridge.lock().gpui_requested.len() > requested {
+            self.warm_spare_renderer_for_launch(&state, primary.as_ref(), &engine);
             self.windows_waiting_to_show
                 .store(true, std::sync::atomic::Ordering::Release);
             self.mark_dirty();
@@ -2662,9 +2660,10 @@ impl AppCoordinator {
         engine_tab: EngineTabId,
         window: &WindowId,
         seen: &ardia_engine::TabInfo,
+        page: PageUpdate,
     ) {
         let seen = (seen.tab_id > 0).then_some(seen);
-        self.bind_tab_with(tab, engine_tab, window, None, seen);
+        self.bind_tab_with(tab, engine_tab, window, None, seen, page);
     }
 
     pub(crate) fn bind_tab_in(
@@ -2674,7 +2673,14 @@ impl AppCoordinator {
         window: &WindowId,
         known_profile: Option<EngineProfileId>,
     ) {
-        self.bind_tab_with(tab, engine_tab, window, known_profile, None);
+        self.bind_tab_with(
+            tab,
+            engine_tab,
+            window,
+            known_profile,
+            None,
+            PageUpdate::default(),
+        );
     }
 
     fn bind_tab_with(
@@ -2684,6 +2690,7 @@ impl AppCoordinator {
         window: &WindowId,
         known_profile: Option<EngineProfileId>,
         seen: Option<&ardia_engine::TabInfo>,
+        page: PageUpdate,
     ) {
         let state = self.store().snapshot();
         let engine = self.engine();
@@ -2802,8 +2809,8 @@ impl AppCoordinator {
             tab: tab.clone(),
             update: PageUpdate {
                 engine_tab_id: Some(Some(engine_tab.to_string())),
-                discarded: woke.then_some(false),
-                ..PageUpdate::default()
+                discarded: woke.then_some(false).or(page.discarded),
+                ..page
             },
         });
         if let Some(engine) = engine {

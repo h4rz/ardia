@@ -3,6 +3,8 @@ use futures::future::{Fuse, FusedFuture};
 use futures::{FutureExt as _, StreamExt as _};
 use std::time::Duration;
 
+const PAGER_RECHECK: Duration = Duration::from_millis(100);
+
 pub(super) struct PendingMenu {
     tab: Option<ardia_state::TabId>,
     timer: Fuse<gpui::Task<()>>,
@@ -24,6 +26,32 @@ impl Shell {
             timer: cx.background_executor().timer(delay).fuse(),
         });
         false
+    }
+
+    pub(super) fn menu_waits_for_pager(
+        &mut self,
+        key: &MenuSyncKey,
+        state: &ardia_state::BrowserState,
+        cx: &App,
+    ) -> bool {
+        if !state
+            .window_order
+            .iter()
+            .any(|window| ardia_ui::sidebar::pager::paging(window.as_str()))
+        {
+            return false;
+        }
+        if self
+            .pending_menu
+            .as_ref()
+            .is_none_or(|pending| pending.timer.is_terminated())
+        {
+            self.pending_menu = Some(PendingMenu {
+                tab: key.active_tab.clone(),
+                timer: cx.background_executor().timer(PAGER_RECHECK).fuse(),
+            });
+        }
+        true
     }
 
     pub(super) async fn wait_for_pump(

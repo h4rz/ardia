@@ -1,7 +1,9 @@
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
-use ardia_engine::{EngineProfileId, ProfileCommand};
-use ardia_state::TabId;
+use ardia_engine::{BrowserEngine, EngineProfileId, ProfileCommand};
+use ardia_state::{BrowserState, TabId, WindowId};
 
 use super::AppCoordinator;
 
@@ -25,6 +27,41 @@ impl AppCoordinator {
             profile.and_then(|profile| self.bridge.lock().profiles.engine_of(&profile));
         if let Some(profile) = engine_profile {
             self.warm_spare_renderer_soon(profile);
+        }
+    }
+
+    pub(crate) fn warm_spare_renderer_for_launch(
+        &self,
+        state: &BrowserState,
+        window: Option<&WindowId>,
+        engine: &Arc<dyn BrowserEngine>,
+    ) {
+        let Some(tab) = window
+            .and_then(|window| state.active_tab(window.as_str()))
+            .filter(|tab| {
+                !tab.url.is_empty()
+                    && !tab.is_incognito()
+                    && !tab.page.is_asleep()
+                    && !ardia_ui::pages::is_internal(&tab.url)
+            })
+        else {
+            return;
+        };
+        let known = self.bridge.lock().profiles.engine_of(&tab.profile_id);
+        let wanted =
+            crate::reconcile::chromium_profile_folder(&state.engine_profile(&tab.profile_id));
+        let profile = known.or_else(|| {
+            engine.default_profile().ok().filter(|id| {
+                engine.profile_info(*id).is_ok_and(|info| {
+                    !info.destroyed
+                        && Path::new(&info.path)
+                            .file_name()
+                            .is_some_and(|name| name == wanted.as_str())
+                })
+            })
+        });
+        if let Some(profile) = profile {
+            self.warm_spare_renderer(profile);
         }
     }
 

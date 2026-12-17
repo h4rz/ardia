@@ -1159,8 +1159,8 @@ impl Shell {
         let window = key.command_window.as_ref();
         let on_top = key.on_top;
         if self.mode == ShellMode::Hosted
-            && self.menu_signature.is_some()
-            && !self.menu_idle(&key, cx)
+            && (self.menu_signature.is_some() || self.presented_browser)
+            && (self.menu_waits_for_pager(&key, &state, cx) || !self.menu_idle(&key, cx))
         {
             self.menu_sync_deferred = true;
             return;
