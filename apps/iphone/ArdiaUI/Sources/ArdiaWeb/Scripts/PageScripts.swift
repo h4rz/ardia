@@ -94,22 +94,30 @@ nonisolated public enum PageScripts {
 }
 
 nonisolated public enum PageZoomStyle {
-  static let styleID = "__ardia_page_zoom"
-
   public static func script(host: String?, zoom: Double) -> String {
     let wanted = (try? String(data: JSONEncoder().encode(host ?? ""), encoding: .utf8)) ?? "\"\""
     let scale = zoom == 1 ? "1" : String(zoom)
     return """
     (() => {
       if (location.hostname !== \(wanted)) { return; }
-      const id = '\(styleID)';
       const scale = \(scale);
-      const existing = document.getElementById(id);
-      if (scale === 1) { if (existing) { existing.remove(); } return; }
-      const style = existing || document.createElement('style');
-      style.id = id;
-      style.textContent = 'html{zoom:' + scale + ' !important}';
-      if (!existing) { (document.head || document.documentElement).appendChild(style); }
+      const marker = 'data-ardia-original';
+      let meta = document.querySelector('meta[name=viewport]');
+      if (scale === 1) {
+        if (meta && meta.hasAttribute(marker)) {
+          const original = meta.getAttribute(marker);
+          if (original === '') { meta.remove(); } else { meta.setAttribute('content', original); meta.removeAttribute(marker); }
+        }
+        return;
+      }
+      if (!meta) {
+        meta = document.createElement('meta');
+        meta.name = 'viewport';
+        (document.head || document.documentElement).appendChild(meta);
+      }
+      if (!meta.hasAttribute(marker)) { meta.setAttribute(marker, meta.getAttribute('content') || ''); }
+      const width = Math.round(screen.width / scale);
+      meta.setAttribute('content', 'width=' + width + ', initial-scale=' + scale + ', minimum-scale=' + scale);
     })();
     """
   }
