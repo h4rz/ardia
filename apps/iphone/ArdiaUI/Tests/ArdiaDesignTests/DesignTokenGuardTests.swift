@@ -171,4 +171,9 @@ nonisolated struct DesignTokenGuardTests {
     let found = try Self.matchCounts(Self.hardcodedRadiusPattern, in: files)
     #expect(found == ["Feature/Raw.swift": 3])
   }
+
+  @Test func `no code sets pageZoom on a web view`() throws {
+    let offenders = try Self.matchCounts(#"(?i)view\w*\??\.pageZoom\s*="#, in: Self.sourceFiles())
+    #expect(offenders.isEmpty, "Page Zoom is root CSS zoom (PageZoomScript); WKWebView.pageZoom cuts the page off: \(offenders)")
+  }
 }

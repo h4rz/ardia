@@ -335,6 +335,28 @@ public final class WebTab: NSObject {
     if state.scrollDirection != .up { state.scrollDirection = .up }
   }
 
+  func installUserScripts(on controller: WKUserContentController, host: String?) {
+    controller.removeAllUserScripts()
+    controller.addUserScript(
+      WKUserScript(
+        source: PageScripts.mediaReporter, injectionTime: .atDocumentEnd, forMainFrameOnly: false,
+        in: .world(name: PageScripts.mediaWorldName))
+    )
+    if !isPrivate {
+      controller.addUserScript(
+        WKUserScript(
+          source: PasswordScripts.tracker(armed: loginArmed.token), injectionTime: .atDocumentEnd, forMainFrameOnly: true,
+          in: .world(name: PasswordScripts.worldName))
+      )
+    }
+    let scale = SiteZoomMemory(sites: session?.sites).zoom(for: host, isPrivate: isPrivate).scale
+    controller.addUserScript(
+      WKUserScript(
+        source: PageZoomScript.script(host: host, scale: scale), injectionTime: .atDocumentStart, forMainFrameOnly: true,
+        in: .world(name: PageZoomScript.worldName))
+    )
+  }
+
   private func ensureWebView() -> WKWebView? {
     if let webView { return webView }
     guard let session else { return nil }
@@ -342,16 +364,12 @@ public final class WebTab: NSObject {
     let configuration = warm?.configuration ?? session.configuration(isPrivate: isPrivate)
     let controller = configuration.userContentController
     let world = WKContentWorld.world(name: PageScripts.mediaWorldName)
-    controller.addUserScript(WKUserScript(source: PageScripts.mediaReporter, injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: world))
     controller.add(mediaProxy, contentWorld: world, name: PageScripts.mediaHandler)
     controller.add(zapProxy, contentWorld: .world(name: ElementZapScript.worldName), name: ElementZapScript.handler)
     if !isPrivate {
-      let passwords = WKContentWorld.world(name: PasswordScripts.worldName)
-      controller.addUserScript(
-        WKUserScript(source: PasswordScripts.tracker(armed: loginArmed.token), injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: passwords)
-      )
-      controller.add(loginProxy, contentWorld: passwords, name: PasswordScripts.handler)
+      controller.add(loginProxy, contentWorld: .world(name: PasswordScripts.worldName), name: PasswordScripts.handler)
     }
+    installUserScripts(on: controller, host: state.url?.host())
     session.blocker.prepare(controller, forHost: state.url?.host(), isPrivate: isPrivate)
     let view = warm ?? WKWebView(frame: .zero, configuration: configuration)
     view.overrideUserInterfaceStyle = session.pageStyle
@@ -647,6 +665,7 @@ extension WebTab: WKNavigationDelegate {
     case .web:
       if isMainFrame, let session {
         session.blocker.prepare(webView.configuration.userContentController, forHost: request.url?.host(), isPrivate: isPrivate)
+        installUserScripts(on: webView.configuration.userContentController, host: request.url?.host())
       }
       preferences.preferredContentMode = state.isDesktopSite ? .desktop : .mobile
       return (.allow, preferences)

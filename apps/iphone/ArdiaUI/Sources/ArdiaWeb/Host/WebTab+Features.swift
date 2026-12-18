@@ -44,14 +44,21 @@ extension WebTab {
     loginArmed.documentChanged()
     let remembered = SiteZoomMemory(sites: session?.sites).zoom(for: webView?.url?.host(percentEncoded: false), isPrivate: isPrivate)
     if state.zoom != remembered { state.zoom = remembered }
-    if let webView, webView.pageZoom != CGFloat(state.zoom.scale) { webView.pageZoom = CGFloat(state.zoom.scale) }
+    applyPageZoom()
     installPinchToSummarize()
   }
 
   public func zoom(_ change: PageZoomChange) {
     state.zoom = state.zoom.applying(change)
-    webView?.pageZoom = CGFloat(state.zoom.scale)
     SiteZoomMemory(sites: session?.sites).store(state.zoom, for: webView?.url?.host(percentEncoded: false), isPrivate: isPrivate)
+    if let webView { installUserScripts(on: webView.configuration.userContentController, host: webView.url?.host()) }
+    applyPageZoom()
+  }
+
+  private func applyPageZoom() {
+    guard let webView else { return }
+    let source = PageZoomScript.script(host: webView.url?.host(), scale: state.zoom.scale)
+    webView.evaluateJavaScript(source, in: nil, in: .world(name: PageZoomScript.worldName), completionHandler: { _ in })
   }
 
   public func setDesktopSite(_ enabled: Bool) {

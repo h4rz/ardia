@@ -102,6 +102,14 @@ node apps/browser/src/conventions.test.mjs
 
 ## Decisions
 
+Page Zoom on iPhone
+- Page Zoom is `html{zoom:<level> !important}` in one constructed stylesheet, written by `PageZoomScript` (a `WKUserScript`
+  at document start in its own world, plus `evaluateJavaScript` when the level changes). `WKWebView.pageZoom` stays 1:
+  it enlarges the page without changing the layout width, so the right side is cut off at 125% and above.
+  `DesignTokenGuardTests` rejects any assignment to it. Rewriting the viewport meta tag was tried and still overflowed.
+- Same limits as Android: a page's own root `zoom` is replaced, and a page that replaces `adoptedStyleSheets` loses the
+  level until its next load.
+
 Storage
 - The database is `Application Support/Core`, file protection `completeUntilFirstUserAuthentication`, and included in
   backups. `Application Support/Sync` uses the same protection and is excluded from backups. `CorePaths.prepare` sets
