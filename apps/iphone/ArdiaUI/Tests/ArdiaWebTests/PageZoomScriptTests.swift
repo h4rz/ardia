@@ -36,7 +36,7 @@ import Testing
     let context = try context()
     run(context, host: "en.wikipedia.org", scale: 1.5)
     #expect(sheetCount(context) == 2)
-    #expect(context.evaluateScript("zoomRules()").toString() == "body{margin:0}|html{zoom:1.5 !important}")
+    #expect(context.evaluateScript("zoomRules()").toString() == "body{margin:0}|html{zoom:1.5 !important}html,body{min-width:0 !important}")
   }
 
   @Test func `a changed level rewrites the same sheet and 100 percent empties it`() throws {
@@ -44,7 +44,7 @@ import Testing
     run(context, host: "en.wikipedia.org", scale: 1.25)
     run(context, host: "en.wikipedia.org", scale: 1.75)
     #expect(sheetCount(context) == 2)
-    #expect(context.evaluateScript("zoomRules()").toString() == "body{margin:0}|html{zoom:1.75 !important}")
+    #expect(context.evaluateScript("zoomRules()").toString() == "body{margin:0}|html{zoom:1.75 !important}html,body{min-width:0 !important}")
     run(context, host: "en.wikipedia.org", scale: 1)
     #expect(sheetCount(context) == 2)
     #expect(context.evaluateScript("zoomRules()").toString() == "body{margin:0}|")
@@ -81,9 +81,9 @@ import Testing
     run(context, host: "en.wikipedia.org", scale: -2)
     #expect(sheetCount(context) == 1)
     run(context, host: "en.wikipedia.org", scale: 40)
-    #expect(context.evaluateScript("zoomRules()").toString() == "body{margin:0}|html{zoom:3 !important}")
+    #expect(context.evaluateScript("zoomRules()").toString() == "body{margin:0}|html{zoom:3 !important}html,body{min-width:0 !important}")
     run(context, host: "en.wikipedia.org", scale: 0.01)
-    #expect(context.evaluateScript("zoomRules()").toString() == "body{margin:0}|html{zoom:0.5 !important}")
+    #expect(context.evaluateScript("zoomRules()").toString() == "body{margin:0}|html{zoom:0.5 !important}html,body{min-width:0 !important}")
   }
 
   @Test func `a hostile host stays a quoted string`() throws {

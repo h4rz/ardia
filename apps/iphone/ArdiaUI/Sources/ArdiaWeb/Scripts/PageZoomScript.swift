@@ -20,7 +20,7 @@ nonisolated public enum PageZoomScript {
         var current = String(location.hostname || '').toLowerCase().replace(/^[.\\s]+|[.\\s]+$/g, '').replace(/^www\\./, '');
         if (current !== site) return;
         var level = \(level);
-        var css = level === 1 ? '' : 'html{zoom:' + level + ' !important}';
+        var css = level === 1 ? '' : 'html{zoom:' + level + ' !important}html,body{min-width:0 !important}';
         var sheet = document.\(sheetKey);
         if (!sheet) {
           if (!css) return;
