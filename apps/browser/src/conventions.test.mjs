@@ -1265,6 +1265,13 @@ if (ARGS.includes("--expired")) {
     const dead = deadAgentDocPaths(REPO, agentDocFiles());
     assert.deepEqual(dead, [], `Dead repository paths in AGENTS.md / .agents/guides/*.md:\n${dead.join("\n")}`);
   });
+  test("iPhone zoom never assigns WKWebView.pageZoom", () => {
+    const listed = spawnSync("git", ["ls-files", "apps/iphone"], { cwd: REPO, encoding: "utf8" }).stdout.split("\n");
+    const offenders = listed
+      .filter((path) => path.endsWith(".swift") && existsSync(REPO + path))
+      .filter((path) => /(?:webView|view)\??\.pageZoom\s*=[^=]/i.test(readFileSync(REPO + path, "utf8")));
+    assert.deepEqual(offenders, [], `pageZoom keeps the page laid out at 100% width; use PageZoomStyle instead:\n${offenders.join("\n")}`);
+  });
   test("conventions hold, except what the baseline lists", (t) => {
     const baseline = JSON.parse(readFileSync(REPO + BASELINE_PATH, "utf8"));
     const { found } = scan();
