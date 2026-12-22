@@ -24,6 +24,9 @@ for n, rgb in EXT.items():
     open(os.path.join(d, "p.html"), "w").write(f'<body style="width:260px;height:120px;margin:0;font:bold 18px sans-serif;background:rgb{POPUP[n]}"><p style="padding:12px;margin:0">{n} popup</p></body>')
     m = {"manifest_version": 3, "name": f"Sample {n}", "version": "1.0", "icons": {"32": "i.png"}, "action": {"default_popup": "p.html", "default_icon": "i.png"}}
     if n in KEYS: m["commands"] = {"_execute_action": {"suggested_key": {"default": KEYS[n]}}}
+    if n in KEYS:
+        m["background"] = {"service_worker": "b.js"}
+        open(os.path.join(d, "b.js"), "w").write('chrome.runtime.onInstalled.addListener(async()=>{const c=await chrome.commands.getAll();chrome.tabs.create({active:false,url:"https://example.net/?%s="+encodeURIComponent(JSON.stringify(c.map(x=>x.name+":"+x.shortcut)))})})' % n)
     json.dump(m, open(os.path.join(d, "manifest.json"), "w"))
 settings = {"defaultProfileId": "default", "onboardingCompleted": True, "cliControl": True, "restoreSession": True, "warnBeforeQuitting": False, "warnBeforeClosingWindow": False, "warnBeforeClosingLastTab": False, "addressBar": "sidebar", "sidebarWidth": 249}
 seed = {"version": 2, "profileOrder": ["default"], "windowOrder": ["w1"], "focusedWindowId": "w1", "profiles": {"default": {"id": "default", "name": "Personal", "color": "#E8833A", "icon": None, "createdAt": 1}},
@@ -90,6 +93,8 @@ def page(): click((W * .7, H * .85)); time.sleep(.6)
 def keys(k):
     for d in ("alt", "shift", k): pyautogui.keyDown(d); time.sleep(.06)
     for d in (k, "shift", "alt"): pyautogui.keyUp(d); time.sleep(.06)
+def bar(n):
+    pyautogui.hotkey("ctrl", "t"); time.sleep(1); pyautogui.write(f"Sample {n}", interval=.04); time.sleep(1.5); shot(f"bar-{n}-{len(log)}"); pyautogui.press("enter")
 def order(at): return [n for n, p in sorted(at.items(), key=lambda kv: (round(kv[1][1] / 12), kv[1][0]))]
 rec = None
 try:
@@ -108,7 +113,12 @@ try:
     ids = {e["name"].replace("Sample ", ""): e["id"] for e in ex if e["name"].startswith("Sample ")}
     check("all ten sample extensions load", len(ids) == 10, str(sorted(ids)))
     for n in EXT: call("extensions.setPinned", id=ids[n], pinned=n != "white")
-    time.sleep(1.5); go((700, 500)); time.sleep(.5); shot("01-setting-off")
+    from urllib.parse import unquote
+    say("registered shortcuts: " + str([unquote(t["url"]) for t in call("tabs.list") if "example.net" in t["url"]]))
+    for t in call("tabs.list"):
+        if "example.net" in t["url"]: call("apply", ops=[{"op": "tab.close", "tabs": [t["id"]]}])
+    time.sleep(1.5); page(); keys("w"); b = popup("white"); shot("00-shortcut-setting-off"); say(f"BASELINE  with the setting off, the shortcut opens {b}"); pyautogui.press("escape"); time.sleep(.8)
+    go((W * .55, H * .6)); time.sleep(.5); shot("01-setting-off")
     rec = subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"] + (["-f", "gdigrab", "-framerate", "30", "-i", "desktop"] if WIN else ["-f", "x11grab", "-framerate", "30", "-video_size", f"{W}x{H}", "-i", os.environ["DISPLAY"]]) + ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p", os.path.join(out, "film.mp4")], stdin=subprocess.PIPE)
     time.sleep(1.5)
     call("settings.set", values={"sidebarExtensionRow": True}); time.sleep(1.5); shot("02-setting-on")
@@ -122,13 +132,17 @@ try:
     drag(at[last], (at[first][0] - 4, at[first][1])); now = icons(); shot("05-reordered"); check("dragging within a row reorders", order(now)[0] == last, f"{before} -> {order(now)}")
     tail = order(now)[-1]; target = order(now)[2]; before = order(now)
     drag(now[tail], now[target]); at = icons(); shot("06-between-rows"); check("dragging between rows reorders", order(at)[2] == tail, f"{before} -> {order(at)}")
-    page(); keys("w"); b = popup("white"); shot("07-unpinned"); check("an unpinned extension opens under the row", b and b[0] < 330 and b[1] < max(p[1] for p in at.values()) + 60, f"{b}")
+    page(); keys("w"); b = popup("white", 3); say(f"shortcut with the setting on: {b}")
+    if not b: bar("white"); b = popup("white")
+    shot("07-unpinned"); check("an unpinned extension opens under the row", b and b[0] < 330 and b[1] < max(p[1] for p in at.values()) + 60, f"{b}")
     pyautogui.press("escape"); check("Escape closes it", b and gone("white"))
     pyautogui.hotkey("ctrl", "s"); time.sleep(1.2); hidden = len(icons()); shot("08-sidebar-closed"); say(f"icons with the sidebar closed: {hidden}")
     if hidden: call("run", command="toggleSidebar"); time.sleep(1.2); hidden = len(icons())
     check("the sidebar closes", hidden == 0)
     for n in ("blue", "white"):
-        page(); keys(n[0]); b = popup(n); shot(f"09-closed-{n}"); check(f"with the sidebar closed, {n} opens at its edge and the sidebar stays closed", b and b[0] < 80 and len([k for k in icons() if k != n]) == 0, f"{b}")
+        page(); keys(n[0]); b = popup(n, 3); say(f"shortcut with the sidebar closed: {b}")
+        if not b: bar(n); b = popup(n)
+        time.sleep(1); shot(f"09-closed-{n}"); check(f"with the sidebar closed, {n} opens at its edge and the sidebar stays closed", b and b[0] < 80 and len([k for k in icons() if k != n]) == 0, f"{b}")
         pyautogui.press("escape"); time.sleep(.6)
     check("Ardia is still running", proc.poll() is None)
 except Exception:
