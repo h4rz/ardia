@@ -14,11 +14,12 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       run: ${{ steps.r.outputs.run }}
+      windows: ${{ steps.r.outputs.windows }}
     steps:
       - uses: actions/checkout@v4
         with: { sparse-checkout: platform-check }
       - id: r
-        run: echo "run=$(cat platform-check/build-run)" >> "$GITHUB_OUTPUT"
+        run: echo "run=$(cat platform-check/build-run)" >> "$GITHUB_OUTPUT"; echo "windows=$(cat platform-check/windows)" >> "$GITHUB_OUTPUT"
   build-linux:
     needs: plan
     if: needs.plan.outputs.run == ''
@@ -104,7 +105,7 @@ jobs:
         with: { name: linux-result, path: "${{ runner.temp }}/out", retention-days: 7 }
   drive-windows:
     needs: [plan, build-windows]
-    if: ${{ !cancelled() && (needs.plan.outputs.run != '' || needs.build-windows.result == 'success') }}
+    if: ${{ !cancelled() && (needs.plan.outputs.windows == 'yes' || needs.build-windows.result == 'success') }}
     runs-on: windows-latest
     timeout-minutes: 40
     steps:

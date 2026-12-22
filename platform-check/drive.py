@@ -7,7 +7,7 @@ WIN = sys.platform == "win32"
 exe, out = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 os.makedirs(out, exist_ok=True)
 W, H = pyautogui.size()
-EXT = {"red": (230, 40, 40), "blue": (30, 90, 240), "green": (20, 170, 70), "orange": (250, 140, 0), "pink": (250, 60, 170), "purple": (130, 50, 210), "teal": (0, 170, 180), "yellow": (245, 210, 0), "brown": (130, 80, 40), "white": (120, 160, 200)}
+EXT = {"red": (230, 40, 40), "blue": (30, 90, 240), "green": (20, 170, 70), "orange": (250, 140, 0), "pink": (250, 60, 170), "purple": (130, 50, 210), "teal": (0, 170, 180), "yellow": (245, 210, 0), "brown": (130, 80, 40), "white": (170, 255, 0)}
 KEYS = {"blue": "Alt+Shift+B", "white": "Alt+Shift+W"}
 POPUP = {n: tuple(255 - (255 - c) // 3 for c in rgb) for n, rgb in EXT.items()}
 base = tempfile.mkdtemp(prefix="ax", dir=os.path.expanduser("~"))
@@ -86,6 +86,10 @@ def drag(a, b):
     go(a); pyautogui.mouseDown(); time.sleep(.15)
     for i in range(1, 21): pyautogui.moveTo(a[0] + (b[0] - a[0]) * i / 20, a[1] + (b[1] - a[1]) * i / 20); time.sleep(.02)
     time.sleep(.2); pyautogui.mouseUp(); time.sleep(1)
+def page(): click((W * .7, H * .85)); time.sleep(.6)
+def keys(k):
+    for d in ("alt", "shift", k): pyautogui.keyDown(d); time.sleep(.06)
+    for d in (k, "shift", "alt"): pyautogui.keyUp(d); time.sleep(.06)
 def order(at): return [n for n, p in sorted(at.items(), key=lambda kv: (round(kv[1][1] / 12), kv[1][0]))]
 rec = None
 try:
@@ -118,13 +122,13 @@ try:
     drag(at[last], (at[first][0] - 4, at[first][1])); now = icons(); shot("05-reordered"); check("dragging within a row reorders", order(now)[0] == last, f"{before} -> {order(now)}")
     tail = order(now)[-1]; target = order(now)[2]; before = order(now)
     drag(now[tail], now[target]); at = icons(); shot("06-between-rows"); check("dragging between rows reorders", order(at)[2] == tail, f"{before} -> {order(at)}")
-    pyautogui.hotkey("alt", "shift", "w"); b = popup("white"); shot("07-unpinned"); check("an unpinned extension opens under the row", b and b[0] < 330 and b[1] < max(p[1] for p in at.values()) + 60, f"{b}")
-    pyautogui.press("escape"); check("Escape closes it", gone("white"))
+    page(); keys("w"); b = popup("white"); shot("07-unpinned"); check("an unpinned extension opens under the row", b and b[0] < 330 and b[1] < max(p[1] for p in at.values()) + 60, f"{b}")
+    pyautogui.press("escape"); check("Escape closes it", b and gone("white"))
     pyautogui.hotkey("ctrl", "s"); time.sleep(1.2); hidden = len(icons()); shot("08-sidebar-closed"); say(f"icons with the sidebar closed: {hidden}")
     if hidden: call("run", command="toggleSidebar"); time.sleep(1.2); hidden = len(icons())
     check("the sidebar closes", hidden == 0)
     for n in ("blue", "white"):
-        pyautogui.hotkey("alt", "shift", n[0]); b = popup(n); shot(f"09-closed-{n}"); check(f"with the sidebar closed, {n} opens at its edge and the sidebar stays closed", b and b[0] < 80 and len([k for k in icons() if k != n]) == 0, f"{b}")
+        page(); keys(n[0]); b = popup(n); shot(f"09-closed-{n}"); check(f"with the sidebar closed, {n} opens at its edge and the sidebar stays closed", b and b[0] < 80 and len([k for k in icons() if k != n]) == 0, f"{b}")
         pyautogui.press("escape"); time.sleep(.6)
     check("Ardia is still running", proc.poll() is None)
 except Exception:
