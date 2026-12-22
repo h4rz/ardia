@@ -160,7 +160,8 @@ class DevelopmentWebViewEngine(
 
     fun isShown(id: String): Boolean = shownPage.isShown(id)
 
-    fun show(id: String?) {
+    fun show(id: String?, peekSourceId: String? = null) {
+        roster.show(id, peekSourceId)
         shownPage.show(id)?.let(::recoverIfWaiting)
     }
 

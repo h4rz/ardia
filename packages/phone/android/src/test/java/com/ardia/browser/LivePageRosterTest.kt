@@ -91,6 +91,47 @@ class LivePageRosterTest {
     }
 
     @Test
+    fun primingWaitsWhileAPeekAndItsSourceFillTheLimitThenTakesThePeeksPlace() {
+        val media = PageMediaKeeper.Kept(setOf("t0", "t1"), setOf("t2", "t3"), setOf("t1"))
+        val roster = LivePageRoster<FakePage>(6) { media }
+        val pages = List(7) { FakePage().also { page -> roster.register(page, "t$it") } }
+        for (index in 0..5) roster.activate("t$index")
+        roster.show("t5", "t4")
+
+        roster.prime("t6")
+        assertEquals((0..5).map { "t$it" }, roster.liveIds)
+        assertEquals("t5", roster.mostRecent)
+        assertEquals(0, pages[6].madeLive)
+        assertTrue(roster.page("t6") === pages[6])
+
+        roster.show("t4", null)
+        roster.activate("t4")
+        roster.prime("t6")
+        assertEquals(listOf("t0", "t1", "t2", "t3", "t6", "t4"), roster.liveIds)
+        assertEquals(1, pages[5].discarded)
+        assertEquals(1, pages[6].madeLive)
+    }
+
+    @Test
+    fun primingDropsTheOldestPageThatIsNotShownAndShowingNothingReleasesIt() {
+        val (roster, pages) = roster(limit = 3, count = 5)
+        roster.activate("t0")
+        roster.activate("t1")
+        roster.activate("t2")
+        roster.show("t2", "t0")
+
+        roster.prime("t3")
+        assertEquals(listOf("t0", "t3", "t2"), roster.liveIds)
+        assertEquals("t2", roster.mostRecent)
+        assertEquals(1, pages[1].discarded)
+
+        roster.show(null, null)
+        roster.prime("t4")
+        assertEquals(listOf("t3", "t4", "t2"), roster.liveIds)
+        assertEquals(1, pages[0].discarded)
+    }
+
+    @Test
     fun activatingPastTheLimitDropsTheLeastRecentPage() {
         val (roster, pages) = roster(limit = 2, count = 3)
         roster.activate("t0")

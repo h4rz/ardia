@@ -12,6 +12,7 @@ class LivePageRoster<P : DiscardablePage>(limit: Int, private val kept: () -> Pa
     val limit: Int = maxOf(1, limit)
     private val recency = ArrayList<String>()
     private val pages = LinkedHashMap<String, P>()
+    private var shown = emptySet<String>()
 
     val liveIds: List<String> get() = recency.filter { pages[it]?.isLive == true }
 
@@ -25,32 +26,39 @@ class LivePageRoster<P : DiscardablePage>(limit: Int, private val kept: () -> Pa
         pages[id] = page
     }
 
+    fun show(id: String?, peekSourceId: String?) {
+        shown = setOfNotNull(id, peekSourceId)
+        retrim()
+    }
+
     fun activate(id: String) {
         val page = pages[id] ?: return
         recency.remove(id)
         recency.add(id)
         if (!page.isLive) page.makeLive()
-        trim(keeping = id)
+        trim(protectedPages())
     }
 
     fun prime(id: String) {
         val page = pages[id] ?: return
         if (page.isLive) return
-        val recent = mostRecent
+        val protected = protectedPages()
+        if (liveIds.count { it in protected } >= limit) return
         if (id !in recency) recency.add((recency.size - 1).coerceAtLeast(0), id)
         page.makeLive()
-        trim(keeping = recent ?: id)
+        trim(protected + id)
     }
 
     fun remove(id: String): P? {
         recency.remove(id)
+        shown -= id
         val page = pages.remove(id) ?: return null
         if (page.isLive) page.discard()
         return page
     }
 
     fun retrim() {
-        recency.lastOrNull()?.let(::trim)
+        trim(protectedPages())
     }
 
     fun discardAll(except: String?) {
@@ -64,11 +72,13 @@ class LivePageRoster<P : DiscardablePage>(limit: Int, private val kept: () -> Pa
         if (except != null && pages[except]?.isLive == true) recency.add(except)
     }
 
-    private fun trim(keeping: String) {
+    private fun protectedPages(): Set<String> =
+        kept().let { it.firm + it.whileMemoryAllows } + shown + listOfNotNull(mostRecent)
+
+    private fun trim(protected: Set<String>) {
         val live = liveIds.toMutableList()
-        val held = kept().let { it.firm + it.whileMemoryAllows }
         while (live.size > limit) {
-            val oldest = live.firstOrNull { it != keeping && it !in held } ?: break
+            val oldest = live.firstOrNull { it !in protected } ?: break
             pages[oldest]?.discard()
             recency.remove(oldest)
             live.remove(oldest)

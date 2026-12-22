@@ -334,7 +334,9 @@ class Browser(
 
     private fun present(page: Page) {
         shownPageState.value = page
-        engine.show(page.id)
+        val peek = peekState.value
+        engine.show(peek?.id ?: page.id, peek?.sourceTabId)
+        if (peek == null) engine.open(page.id, PageSetup(isPrivate = page.isPrivate))
     }
 
     fun showDeck() {
@@ -491,10 +493,10 @@ class Browser(
         } else {
             PageSetup(url = url, title = title.orEmpty(), isPrivate = opened.isPrivate, savedState = savedState, firstVisit = kind)
         }
-        val page = engine.open(opened.id, setup)
+        val page = engine.open(opened.id, setup, primed = !select)
         watch(page)
         if (savedState != null) recordCarriedVisit(opened.id, page, url, title.orEmpty(), transitionOf(kind))
-        if (select) showTab(opened.id) else peekState.value?.let(::keepPeekLive)
+        if (select) showTab(opened.id)
         return opened.id
     }
 
@@ -989,7 +991,7 @@ class Browser(
         }
         watchPeek(page)
         peekState.value = Peek(id, source.id, source.isPrivate, checked, page)
-        engine.show(id)
+        engine.show(id, source.id)
     }
 
     fun closePeek() {
@@ -1021,24 +1023,17 @@ class Browser(
                 delay(LinkPeek.LINGER_MILLIS)
                 forgetPage(peek.id)
             }
-            reshowAfterPeek(peek)
         } else {
             forgetPage(peek.id)
         }
+        reshowAfterPeek(peek)
     }
 
     private fun reshowAfterPeek(peek: Peek) {
-        if (surfaceState.value != Surface.Browsing || store.snapshot.value.selectedId != peek.sourceTabId) return
-        val page = shownPageState.value?.takeIf { it.id == peek.sourceTabId } ?: return
-        if (engine.existing(page.id) == null) return
-        engine.open(page.id, PageSetup(url = page.state.value.url, isPrivate = page.isPrivate))
-        engine.show(page.id)
-    }
-
-    private fun keepPeekLive(peek: Peek) {
-        val source = engine.existing(peek.sourceTabId)?.takeIf { it.state.value.isLive }
-        source?.let { engine.open(it.id, PageSetup(url = it.state.value.url, isPrivate = it.isPrivate)) }
-        engine.open(peek.id, PageSetup(url = peek.url, isPrivate = peek.isPrivate))
+        val page = shownPageState.value?.takeIf {
+            it.id == peek.sourceTabId && store.snapshot.value.selectedId == it.id && surfaceState.value == Surface.Browsing
+        }
+        if (page != null) present(page) else engine.show(null)
     }
 
     private fun watchPeek(page: Page) {
