@@ -11,7 +11,7 @@ EXT = {"red": (230, 40, 40), "blue": (30, 90, 240), "green": (20, 170, 70), "ora
 KEYS = {"blue": "Alt+Shift+B", "white": "Alt+Shift+W"}
 POPUP = {n: tuple(255 - (255 - c) // 3 for c in rgb) for n, rgb in EXT.items()}
 if WIN:
-    base = os.path.join(tempfile.gettempdir(), "ardia-film-" + os.urandom(6).hex()); os.mkdir(base)
+    base = os.path.join(os.path.realpath(tempfile.gettempdir()), "ardia-film-" + os.urandom(6).hex()); os.mkdir(base)
 else: base = tempfile.mkdtemp(prefix="ax", dir=os.path.expanduser("~"))
 data = os.path.join(base, "d")
 os.mkdir(data) if WIN else os.mkdir(data, 0o700)
@@ -111,7 +111,10 @@ try:
         call("new_tab", url=u); time.sleep(3)
         t = [x for x in call("tabs.list") if x["active"]][0]
         if how: call("apply", ops=[{"op": "tab.pin", "tabs": [t["id"]], "as": how}])
-    ex = call("extensions.list"); ex = ex if isinstance(ex, list) else ex["extensions"]
+    for _ in range(12):
+        ex = call("extensions.list"); ex = ex if isinstance(ex, list) else (ex or {}).get("extensions", [])
+        if sum(e["name"].startswith("Sample ") for e in ex) == 10: break
+        time.sleep(2)
     ids = {e["name"].replace("Sample ", ""): e["id"] for e in ex if e["name"].startswith("Sample ")}
     check("all ten sample extensions load", len(ids) == 10, str(sorted(ids)))
     for n in EXT: call("extensions.setPinned", id=ids[n], pinned=n != "white")
