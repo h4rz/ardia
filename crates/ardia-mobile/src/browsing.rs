@@ -98,13 +98,21 @@ impl Tabs {
         Ok(self.inner.store.reopen_closed_tab(&id, now_ms)?.into())
     }
 
-    pub fn close_duplicate_tabs(&self, now_ms: i64) -> CoreResult<TabsChange> {
-        Ok(self.inner.store.close_duplicate_tabs(now_ms)?.into())
+    pub fn close_duplicate_tabs(
+        &self,
+        now_ms: i64,
+        in_use_ids: Vec<String>,
+    ) -> CoreResult<TabsChange> {
+        Ok(self
+            .inner
+            .store
+            .close_duplicate_tabs(now_ms, &in_use_ids)?
+            .into())
     }
 
     #[must_use]
-    pub fn duplicate_tab_ids(&self) -> Vec<String> {
-        self.inner.store.duplicate_tab_ids()
+    pub fn duplicate_tab_ids(&self, in_use_ids: Vec<String>) -> Vec<String> {
+        self.inner.store.duplicate_tab_ids(&in_use_ids)
     }
 }
 

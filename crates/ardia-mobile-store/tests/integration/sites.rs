@@ -107,17 +107,17 @@ fn duplicate_tabs_close_to_one_copy_and_come_back_with_undo() {
             10,
         )
         .unwrap();
-    assert_eq!(store.duplicate_tab_ids(), [first.clone(), third.clone()]);
-    let closed = store.close_duplicate_tabs(11).unwrap();
+    assert_eq!(store.duplicate_tab_ids(&[]), [first.clone(), third.clone()]);
+    let closed = store.close_duplicate_tabs(11, &[]).unwrap();
     assert_eq!(closed.delta.ended_pages, [first, third]);
     assert_eq!(closed.selected_id, Some(second));
-    assert!(store.duplicate_tab_ids().is_empty());
+    assert!(store.duplicate_tab_ids(&[]).is_empty());
     assert_eq!(store.snapshot().open.len(), 7);
     assert!(store.snapshot().open.iter().any(|t| t.id == other));
     let undone = store.apply(TabAction::ReopenLastClosed, 12).unwrap();
     assert_eq!(undone.reopened.len(), 2);
     assert_eq!(store.snapshot().open.len(), 9);
-    let nothing = store.close_duplicate_tabs(13);
+    let nothing = store.close_duplicate_tabs(13, &[]);
     assert!(nothing.is_ok());
 }
 
@@ -405,4 +405,33 @@ fn reopening_a_closed_tab_selects_its_space_in_the_deck() {
     store.apply(TabAction::ReopenLastClosed, 6).unwrap();
     assert_eq!(store.deck().spaces.current.as_deref(), Some("work"));
     assert!(store.deck().order.iter().any(|tab| tab.id == work.id));
+}
+
+#[test]
+fn duplicate_listing_and_closing_both_spare_in_use_tabs() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = watched_store(dir.path());
+    let first = open_tab(&store, "https://example.com/media", 1);
+    let second = open_tab(&store, "https://example.com/media", 2);
+
+    let protected = vec![first.clone()];
+    assert!(store.duplicate_tab_ids(&protected).is_empty());
+    let closed = store.close_duplicate_tabs(3, &protected).unwrap();
+    assert!(closed.delta.ended_pages.is_empty());
+    assert_eq!(store.snapshot().open.len(), 2);
+
+    let selected = open_tab(&store, "https://example.com/other", 4);
+    let both_playing = vec![first.clone(), second.clone()];
+    assert!(store.duplicate_tab_ids(&both_playing).is_empty());
+    let closed = store.close_duplicate_tabs(5, &both_playing).unwrap();
+    assert!(closed.delta.ended_pages.is_empty());
+    assert_eq!(store.snapshot().open.len(), 3);
+
+    let protected = vec![first.clone(), "unknown".into()];
+    let listed = store.duplicate_tab_ids(&protected);
+    assert_eq!(listed, [second]);
+    let closed = store.close_duplicate_tabs(6, &protected).unwrap();
+    assert_eq!(closed.delta.ended_pages, listed);
+    assert_eq!(closed.selected_id, Some(selected));
+    assert!(store.snapshot().open.iter().any(|tab| tab.id == first));
 }

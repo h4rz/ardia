@@ -40,14 +40,14 @@ impl TabsData {
     }
 
     #[must_use]
-    pub fn duplicate_ids(&self) -> Vec<String> {
+    pub fn duplicate_ids(&self, in_use_ids: &[String]) -> Vec<String> {
         let candidates: Vec<DuplicateCandidate<'_>> = self
             .space_tabs()
             .map(|tab| DuplicateCandidate {
                 id: &tab.id,
                 url: &tab.url,
                 last_active: tab.last_active_ms,
-                held: tab.pinned_key.is_some(),
+                held: tab.pinned_key.is_some() || in_use_ids.contains(&tab.id),
             })
             .collect();
         duplicate_ids(&candidates, self.selected_id.as_deref())
@@ -56,8 +56,13 @@ impl TabsData {
             .collect()
     }
 
-    pub fn close_duplicates(&mut self, now: i64, delta: &mut Delta) -> Vec<String> {
-        let ids = self.duplicate_ids();
+    pub fn close_duplicates(
+        &mut self,
+        now: i64,
+        in_use_ids: &[String],
+        delta: &mut Delta,
+    ) -> Vec<String> {
+        let ids = self.duplicate_ids(in_use_ids);
         self.archive_tabs(&ids, true, now, delta);
         ids
     }
@@ -129,8 +134,21 @@ impl TabsData {
             .is_empty()
     }
 
-    pub fn run_auto_archive(&mut self, interval: AutoArchiveInterval, now: i64, delta: &mut Delta) {
-        self.run_lifecycle(TabCommand::AutoArchive { interval, now }, delta);
+    pub fn run_auto_archive(
+        &mut self,
+        interval: AutoArchiveInterval,
+        now: i64,
+        in_use_ids: Vec<String>,
+        delta: &mut Delta,
+    ) {
+        self.run_lifecycle(
+            TabCommand::AutoArchive {
+                interval,
+                now,
+                in_use_ids,
+            },
+            delta,
+        );
     }
 
     pub fn delete_archived(&mut self, ids: &[String], delta: &mut Delta) {

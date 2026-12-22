@@ -14,12 +14,15 @@ public final class DeckModel {
   public private(set) var snapshot: DeckSnapshot {
     didSet {
       publishScope()
-      reloadClosedAndDuplicates()
+      reloadRecentlyClosed()
     }
   }
   public private(set) var tabs: [DeckTab] = []
   public private(set) var recentlyClosed: [DeckTab] = []
-  public private(set) var duplicateCount = 0
+  public var duplicateCount: Int {
+    _ = snapshot
+    return source.duplicateTabIDs().count
+  }
   public private(set) var side: DeckSide = .normal
   public private(set) var query = ""
   public var layout: DeckLayoutMode
@@ -70,7 +73,7 @@ public final class DeckModel {
     snapshot = source.snapshot
     tabs = filtered()
     publishScope()
-    reloadClosedAndDuplicates()
+    reloadRecentlyClosed()
   }
 
   public static let recentlyClosedLimit = 10
@@ -93,11 +96,9 @@ public final class DeckModel {
 
   public var isPageMoving: Bool { isSpacePaging || leaving != nil }
 
-  private func reloadClosedAndDuplicates() {
+  private func reloadRecentlyClosed() {
     let closed = source.recentlyClosed(limit: Self.recentlyClosedLimit).filter { !$0.isPrivate }
     if closed != recentlyClosed { recentlyClosed = closed }
-    let duplicates = source.duplicateTabIDs().count
-    if duplicates != duplicateCount { duplicateCount = duplicates }
   }
 
   private func publishScope() {
@@ -939,7 +940,7 @@ extension DeckModel: TabGrouping {
 }
 
 extension DeckModel: TabCleanup {
-  public var duplicateTabCount: Int { source.duplicateTabIDs().count }
+  public var duplicateTabCount: Int { duplicateCount }
 
   public func closeDuplicateTabs() {
     closeDuplicates()

@@ -2,6 +2,7 @@ import ArdiaCoreKit
 import ArdiaDeck
 import ArdiaDesign
 import ArdiaShell
+import ArdiaWeb
 import Foundation
 import Observation
 
@@ -9,6 +10,7 @@ import Observation
 public final class LiveDeckSource: DeckSource {
   private typealias Cache = (key: SnapshotKey, order: [MobileTab], snapshot: DeckSnapshot)
 
+  @ObservationIgnored private let web: WebSession
   @ObservationIgnored private let runtime: CoreRuntime
   @ObservationIgnored private weak var model: AppModel?
   @ObservationIgnored private let wallClockMs: () -> Int64
@@ -20,8 +22,9 @@ public final class LiveDeckSource: DeckSource {
   public var devices: [String] = []
   public var spaceLooks: [String: SpaceLook] = [:]
 
-  public init(runtime: CoreRuntime, model: AppModel, wallClockMs: @escaping () -> Int64 = { Date().unixMilliseconds }) {
+  public init(runtime: CoreRuntime, model: AppModel, web: WebSession, wallClockMs: @escaping () -> Int64 = { Date().unixMilliseconds }) {
     self.runtime = runtime
+    self.web = web
     self.model = model
     self.wallClockMs = wallClockMs
   }
@@ -327,12 +330,13 @@ public final class LiveDeckSource: DeckSource {
   }
 
   public func duplicateTabIDs() -> [String] {
-    runtime.client?.tabs.duplicateTabIds() ?? []
+    runtime.client?.tabs.duplicateTabIds(inUseIds: Array(web.inUseTabIDs)) ?? []
   }
 
   public func closeDuplicates() -> [String] {
     let now = wallClockMs()
-    guard let change = try? runtime.changeTabs({ try $0.tabs.closeDuplicateTabs(nowMs: now) }) else { return [] }
+    let inUseIDs = Array(web.inUseTabIDs)
+    guard let change = try? runtime.changeTabs({ try $0.tabs.closeDuplicateTabs(nowMs: now, inUseIds: inUseIDs) }) else { return [] }
     _ = finish(true)
     return change.endedPageIds
   }

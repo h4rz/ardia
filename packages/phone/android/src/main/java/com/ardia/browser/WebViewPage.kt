@@ -183,6 +183,7 @@ internal class WebViewPage(
         return true
     }
     private var lastCommitAt = Long.MIN_VALUE / 2
+    internal var hasCaptureGrant = false
     internal var startedDocuments = 0L
         private set
     internal var visibleDocument = 0L
@@ -959,6 +960,7 @@ internal class WebViewPage(
     }
 
     private fun tearDown(web: WebView) {
+        hasCaptureGrant = false
         launchGate.cancel()
         coverNavigation.reset()
         mediaDocument?.close()
@@ -1082,6 +1084,7 @@ internal class WebViewPage(
 
     internal fun pageStarted(web: WebView, url: String) {
         if (web !== webView) return
+        hasCaptureGrant = false
         startedDocuments += 1
         coverNavigation.legacyPageStarted(url)
         logins.navigated()

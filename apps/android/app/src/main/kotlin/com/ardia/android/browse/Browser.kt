@@ -25,6 +25,7 @@ import com.ardia.browser.PopupRequest
 import com.ardia.browser.PressTarget
 import com.ardia.browser.VisitKind
 import com.ardia.browser.WebsiteDataKind
+import com.ardia.browser.inUseTabIds
 import com.ardia.mobile.AutoArchiveInterval
 import com.ardia.mobile.CoreException
 import com.ardia.mobile.InputKind
@@ -44,6 +45,7 @@ import com.ardia.phone.NativePictureInPicture
 import java.lang.ref.WeakReference
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -265,8 +267,15 @@ class Browser(
         }
     }
 
-    fun runAutoArchive() {
-        store.apply(TabAction.RunAutoArchive(archiveInterval()))
+    fun inUseTabIds(): List<String> = engine.inUseTabIds(nowPlaying.shelf.value)
+
+    fun archiveInactiveTabs(): Job {
+        val inUseIds = inUseTabIds()
+        return scope.launch(Dispatchers.IO) { runAutoArchive(inUseIds) }
+    }
+
+    private fun runAutoArchive(inUseIds: List<String>) {
+        store.apply(TabAction.RunAutoArchive(archiveInterval(), inUseIds))
     }
 
     fun archiveInterval(): AutoArchiveInterval = when (store.text(SettingKey.AUTO_ARCHIVE_INTERVAL)) {

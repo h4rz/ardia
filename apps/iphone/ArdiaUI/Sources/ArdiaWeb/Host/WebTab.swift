@@ -599,6 +599,8 @@ public final class WebTab: NSObject {
         }
       }
     }
+    watch(\.cameraCaptureState) { tab, _ in tab.session?.mediaChanged(tab) }
+    watch(\.microphoneCaptureState) { tab, _ in tab.session?.mediaChanged(tab) }
     watch(\.hasOnlySecureContent) { tab, _ in tab.securityChanged() }
     watch(\.canGoBack) { tab, view in tab.state.canGoBack = view.canGoBack }
     watch(\.canGoForward) { tab, view in tab.state.canGoForward = view.canGoForward }

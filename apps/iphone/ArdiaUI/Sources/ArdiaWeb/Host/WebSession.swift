@@ -235,7 +235,7 @@ public final class WebSession {
   }
 
   public func didReceiveMemoryWarning() {
-    let kept = mediaKeptTabIDs
+    let kept = inUseTabIDs
     for tab in tabs.values where tab.id != liveTabID && !kept.contains(tab.id) && tab.webView != nil {
       tab.unload()
     }
@@ -371,14 +371,18 @@ public final class WebSession {
     downloads.forgetPrivate()
   }
 
-  private var mediaKeptTabIDs: Set<String> {
-    Set(tabs.values.filter {
-      $0.state.isFloatingVideo || $0.state.media?.state == .playing || $0.state.media?.inPictureInPicture == true
-    }.map(\.id))
+  public var inUseTabIDs: Set<String> {
+    _ = mediaRevision
+    return Set(tabs.values.compactMap { tab in
+      guard let view = tab.webView else { return nil }
+      let media = tab.state.media
+      let capturing = view.cameraCaptureState != .none || view.microphoneCaptureState != .none
+      return tab.state.isFloatingVideo || media?.state == .playing || media?.inPictureInPicture == true || capturing ? tab.id : nil
+    })
   }
 
   private func enforceLoadedLimit() {
-    let kept = mediaKeptTabIDs.union([liveTabID].compactMap(\.self))
+    let kept = inUseTabIDs.union([liveTabID].compactMap(\.self))
     let loaded = tabs.values.filter { $0.webView != nil && !kept.contains($0.id) }.sorted { $0.lastShown < $1.lastShown }
     let excess = loaded.count - (Self.loadedLimit - kept.count)
     guard excess > 0 else { return }

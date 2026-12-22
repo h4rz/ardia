@@ -58,7 +58,11 @@ impl TabLifecycle {
                     transition.changed = true;
                 }
             }
-            TabCommand::AutoArchive { interval, now } => {
+            TabCommand::AutoArchive {
+                interval,
+                now,
+                in_use_ids,
+            } => {
                 let selected = self.selected_id.clone();
                 let due: Vec<String> = self
                     .open
@@ -68,7 +72,7 @@ impl TabLifecycle {
                             tab.last_active_ms,
                             now,
                             interval,
-                            Some(&tab.id) == selected.as_ref(),
+                            Some(&tab.id) == selected.as_ref() || in_use_ids.contains(&tab.id),
                         )
                     })
                     .map(|tab| tab.id.clone())

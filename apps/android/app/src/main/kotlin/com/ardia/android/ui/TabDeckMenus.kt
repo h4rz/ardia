@@ -85,7 +85,8 @@ internal fun DeckTopBar(browser: Browser, incognito: Boolean, groups: List<TabGr
     var closedSheet by remember { mutableStateOf(false) }
     var groupsSheet by remember { mutableStateOf(false) }
     LaunchedEffect(groups.isEmpty()) { if (groups.isEmpty()) groupsSheet = false }
-    val duplicates = remember(snapshot, menu) { if (menu && !incognito) browser.duplicateTabIds().size else 0 }
+    val media by browser.nowPlaying.shelf.collectAsState()
+    val duplicates = remember(snapshot, menu, media) { if (menu && !incognito) browser.duplicateTabIds().size else 0 }
     val navigation = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(Modifier.fillMaxSize()) {
         Row(

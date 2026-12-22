@@ -214,7 +214,7 @@ internal fun TabsPane(browser: Browser) {
                 leading = { SettingsIconBadge(ArdiaSymbols.archiveboxFill, SettingsBadgeTints.amber) },
             ) {
                 browser.store.setText(SettingKey.AUTO_ARCHIVE_INTERVAL, it)
-                browser.runAutoArchive()
+                browser.archiveInactiveTabs()
             }
         }
     }

@@ -152,6 +152,7 @@ pub enum TabCommand {
     AutoArchive {
         interval: AutoArchiveInterval,
         now: i64,
+        in_use_ids: Vec<String>,
     },
     ForgetAll,
 }
@@ -468,6 +469,7 @@ mod tests {
             _ => TabCommand::AutoArchive {
                 interval: AutoArchiveInterval::Day,
                 now: now + 100_000_000,
+                in_use_ids: Vec::new(),
             },
         }
     }

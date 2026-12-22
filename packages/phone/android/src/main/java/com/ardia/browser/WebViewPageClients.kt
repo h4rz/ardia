@@ -186,8 +186,12 @@ internal class WebViewPageChromeClient(private val page: WebViewPage) : WebChrom
         ).toTypedArray()
         val origin = request.origin.toString()
         val engine = page.engine
-        if (engine.isGranted(origin, permission, page.isPrivate)) {
+        fun grantCapture() {
             request.grant(asked)
+            page.hasCaptureGrant = true
+        }
+        if (engine.isGranted(origin, permission, page.isPrivate)) {
+            grantCapture()
             return
         }
         val session = engine.privateSession
@@ -198,7 +202,7 @@ internal class WebViewPageChromeClient(private val page: WebViewPage) : WebChrom
             runCatching {
                 if (answer == PageRequest.Answer.Accepted && web != null && page.webViewOrNull === web) {
                     engine.grant(origin, originHost(origin), permission, page.isPrivate, session)
-                    request.grant(asked)
+                    grantCapture()
                 } else {
                     request.deny()
                 }

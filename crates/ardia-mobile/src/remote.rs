@@ -142,6 +142,7 @@ pub enum TabAction {
     },
     RunAutoArchive {
         interval: AutoArchiveInterval,
+        in_use_ids: Vec<String>,
     },
 }
 

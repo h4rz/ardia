@@ -23,7 +23,13 @@ data class PageMediaSessionItem(
     val controlUntil: Long? = null,
     val controlPending: Boolean = false,
     val controlSuppressed: Boolean = false,
+    val inPictureInPicture: Boolean = false,
 )
+
+fun DevelopmentWebViewEngine.inUseTabIds(media: Map<String, PageMediaSessionItem>): List<String> = livePageIds.filter { id ->
+    val item = media[id]
+    roster.page(id)?.hasCaptureGrant == true || item?.playing == true || item?.inPictureInPicture == true
+}
 
 class PageMediaNowPlaying {
     private val latest = LinkedHashMap<String, PageMediaSessionItem>()
@@ -75,6 +81,7 @@ class PageMediaNowPlaying {
             controlUntil = (payload["controlUntil"] as? Number)?.toLong(),
             controlPending = payload["controlPending"] == true,
             controlSuppressed = payload["controlSuppressed"] == true,
+            inPictureInPicture = payload["inPictureInPicture"] == true,
         )
     }
 }
