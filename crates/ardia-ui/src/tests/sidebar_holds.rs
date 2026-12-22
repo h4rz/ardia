@@ -348,6 +348,23 @@ fn the_extension_row_reorders_while_the_tab_casts(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_flicked_extension_lands_where_it_is_dropped(cx: &mut TestAppContext) {
+    let sharing = sharing_on("extension-row-flick");
+    let (browser, _) = row_of_three(cx);
+    let from = browser.drawn(cx, "toolbar-action:c").center();
+    let to = browser.drawn(cx, "toolbar-action:a").center();
+    let _ = sharing.taken();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::none());
+    for _ in 0..2 {
+        visual.simulate_mouse_move(to, gpui::MouseButton::Left, Modifiers::none());
+        visual.run_until_parked();
+    }
+    super::support::release(&mut visual, to);
+    assert_eq!(sharing.take_one("toolbar_extension_moves"), 1);
+}
+
+#[gpui::test]
 fn one_click_still_switches_popups_after_the_sidebar_resizes(cx: &mut TestAppContext) {
     use super::support::setting;
     let (browser, tab) = row_of_three(cx);
