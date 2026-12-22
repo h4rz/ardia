@@ -69,7 +69,7 @@ jobs:
       - shell: pwsh
         run: try { Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup" } catch { "no Defender change" }
       - run: rustup toolchain install --profile minimal
-      - run: cargo test --locked -p ardia-ui --lib -- sidebar_holds extension toolbar settings::
+      - run: cargo test --locked -p ardia-ui --lib -- sidebar_holds extension toolbar settings
       - if: ${{ !cancelled() }}
         run: cargo test --locked -p ardia-state --test integration
   drive-linux:
