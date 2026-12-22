@@ -10,9 +10,11 @@ W, H = pyautogui.size()
 EXT = {"red": (230, 40, 40), "blue": (30, 90, 240), "green": (20, 170, 70), "orange": (250, 140, 0), "pink": (250, 60, 170), "purple": (130, 50, 210), "teal": (0, 170, 180), "yellow": (245, 210, 0), "brown": (130, 80, 40), "white": (170, 255, 0)}
 KEYS = {"blue": "Alt+Shift+B", "white": "Alt+Shift+W"}
 POPUP = {n: tuple(255 - (255 - c) // 3 for c in rgb) for n, rgb in EXT.items()}
-base = tempfile.mkdtemp(prefix="ax", dir=os.path.expanduser("~"))
+if WIN:
+    base = os.path.join(tempfile.gettempdir(), "ardia-film-" + os.urandom(6).hex()); os.mkdir(base)
+else: base = tempfile.mkdtemp(prefix="ax", dir=os.path.expanduser("~"))
 data = os.path.join(base, "d")
-os.mkdir(data, 0o700)
+os.mkdir(data) if WIN else os.mkdir(data, 0o700)
 def png(rgb):
     raw = b"".join(b"\0" + bytes(rgb) * 32 for _ in range(32))
     ch = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
