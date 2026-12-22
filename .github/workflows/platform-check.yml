@@ -1,0 +1,130 @@
+name: Platform check
+on:
+  push:
+    branches: ["check/extension-row-platforms"]
+permissions:
+  contents: read
+  actions: read
+env:
+  GH_TOKEN: ${{ github.token }}
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.r.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: platform-check }
+      - id: r
+        run: echo "run=$(cat platform-check/build-run)" >> "$GITHUB_OUTPUT"
+  build-linux:
+    needs: plan
+    if: needs.plan.outputs.run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci/free-disk.sh
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libxcb1-dev libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libfreetype-dev libasound2-dev libssl-dev pkg-config lld mold zstd
+      - run: rustup toolchain install --profile minimal
+      - run: |
+          set -euo pipefail
+          lib=$(scripts/linux/build-gpui.sh app-lib --native --profile ci-package)
+          mkdir bins && cp "$lib" bins/libardia_app_host.so && zstd -T0 -3 --rm bins/libardia_app_host.so
+      - uses: actions/upload-artifact@v4
+        with: { name: linux-app, path: bins, compression-level: 0, retention-days: 7 }
+  build-windows:
+    needs: plan
+    if: needs.plan.outputs.run == ''
+    runs-on: windows-latest
+    timeout-minutes: 240
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: lld-link.exe
+    steps:
+      - shell: bash
+        run: git config --global core.autocrlf false; git config --global core.longpaths true; command -v lld-link || echo "C:\Program Files\LLVM\bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: try { Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup" } catch { "no Defender change" }
+      - run: rustup toolchain install --profile minimal
+      - run: cargo build --locked --profile ci-package -p ardia-app-host --target x86_64-pc-windows-msvc
+      - shell: bash
+        run: mkdir bins && cp target/x86_64-pc-windows-msvc/ci-package/ardia_app_host.dll bins/
+      - uses: actions/upload-artifact@v4
+        with: { name: windows-app, path: bins, retention-days: 7 }
+  test-windows:
+    needs: plan
+    if: needs.plan.outputs.run == ''
+    runs-on: windows-latest
+    timeout-minutes: 240
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: lld-link.exe
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - shell: bash
+        run: git config --global core.autocrlf false; git config --global core.longpaths true; command -v lld-link || echo "C:\Program Files\LLVM\bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: try { Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup" } catch { "no Defender change" }
+      - run: rustup toolchain install --profile minimal
+      - run: cargo test --locked -p ardia-ui --lib -- sidebar_holds extension toolbar settings::
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked -p ardia-state --test integration
+  drive-linux:
+    needs: [plan, build-linux]
+    if: ${{ !cancelled() && (needs.plan.outputs.run != '' || needs.build-linux.result == 'success') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xauth openbox xcompmgr libvulkan1 mesa-vulkan-drivers libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcups2t64 libxcomposite1 libxcursor1 libxdamage1 libxext6 libxfixes3 libxi6 libxinerama1 libxrandr2 libxtst6 libxkbcommon0 libxkbcommon-x11-0 libxcb-xkb1 libxcb-xinput0 libwayland-client0 libwayland-cursor0 libwayland-egl1 libgbm1 libcairo2 libpango-1.0-0 libasound2t64 libgtk-3-0t64 libsecret-1-0 dbus-x11 ffmpeg zstd python3-tk gnome-screenshot
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          python3 -m venv "$RUNNER_TEMP/v" && "$RUNNER_TEMP/v/bin/pip" -q install pyautogui pillow
+      - run: |
+          set -euo pipefail
+          run='${{ needs.plan.outputs.run }}'; gh run download "${run:-$GITHUB_RUN_ID}" -R "$GITHUB_REPOSITORY" --name linux-app --dir bins
+          zstd -dq --rm bins/libardia_app_host.so.zst
+          engine=$(packages/ardiacore/scripts/fetch-engine.sh --arch linux-x86_64 --nearest --deepen)
+          python3 scripts/linux/package.py --cpu x64 --out "$engine" --app-lib bins/libardia_app_host.so --stage-only "$RUNNER_TEMP/app" --allow-host-glibc
+          find "$RUNNER_TEMP/app" -maxdepth 3 | head -40
+      - run: |
+          launcher=$(find "$RUNNER_TEMP/app" -path '*bin/ardia' | head -1)
+          cat > "$RUNNER_TEMP/s.sh" <<X
+          touch ~/.Xauthority
+          openbox & sleep 1; xcompmgr & sleep 1
+          exec "$RUNNER_TEMP/v/bin/python" platform-check/drive.py "$launcher" "$RUNNER_TEMP/out"
+          X
+          xvfb-run -a -s "-screen 0 1280x860x24" dbus-run-session -- bash "$RUNNER_TEMP/s.sh"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: linux-result, path: "${{ runner.temp }}/out", retention-days: 7 }
+  drive-windows:
+    needs: [plan, build-windows]
+    if: ${{ !cancelled() && (needs.plan.outputs.run != '' || needs.build-windows.result == 'success') }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - shell: bash
+        run: git config --global core.autocrlf false; git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install -y ffmpeg --no-progress --limit-output }
+          python -m pip -q install pyautogui pillow
+          $run = '${{ needs.plan.outputs.run }}'; if (-not $run) { $run = $env:GITHUB_RUN_ID }
+          gh run download $run -R $env:GITHUB_REPOSITORY --name windows-app --dir bins
+          scripts/windows/fetch-engine.ps1 -Cpu x64 -Out "$env:RUNNER_TEMP/engine"
+          scripts/windows/assemble-gpui.ps1 -Engine "$env:RUNNER_TEMP/engine" -AppDll bins/ardia_app_host.dll -LauncherName Ardia.exe -TestBuild -Out "$env:RUNNER_TEMP/app"
+      - shell: pwsh
+        run: |
+          (New-Object -ComObject Shell.Application).MinimizeAll()
+          python platform-check/drive.py "$env:RUNNER_TEMP/app/Ardia.exe" "$env:RUNNER_TEMP/out"
+          exit $LASTEXITCODE
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: windows-result, path: "${{ runner.temp }}/out", retention-days: 7 }
